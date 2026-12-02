@@ -31,6 +31,7 @@ const DATA_COLLECTION_JOBS = [
   "analysis:competitors",
   "gsc:page-metrics",
   "gsc:page-metrics-backfill",
+  "dashboard:snapshot",
 ] as const;
 
 const AI_ANALYSIS_JOBS = [
