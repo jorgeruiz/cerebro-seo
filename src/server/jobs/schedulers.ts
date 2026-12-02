@@ -104,6 +104,13 @@ export async function registerClientJobs(clientId: string, services: string[] = 
       { clientId },
       { repeat: { pattern: "0 4 * * 6" }, jobId: `pagespeed-${clientId}` }
     );
+
+    // Dashboard snapshots — diario 5:30 AM (after page-metrics at 5 AM)
+    await dataCollectionQueue.add(
+      "dashboard:snapshot",
+      { clientId },
+      { repeat: { pattern: "30 5 * * *" }, jobId: `dashboard-snapshot-${clientId}` }
+    );
   }
 
   // ── Jobs disponibles para todos los clientes activos (sin costo DataForSEO/Claude) ──
@@ -197,6 +204,7 @@ export async function removeClientJobs(clientId: string): Promise<void> {
     `ai-search-${clientId}`,
     `pagespeed-${clientId}`,
     `page-metrics-${clientId}`,
+    `dashboard-snapshot-${clientId}`,
   ];
 
   for (const jobId of jobIds) {

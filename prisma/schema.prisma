@@ -105,6 +105,9 @@ model Client {
   excludedServices       String[] @default([])  // servicios que NO ofrece (ej: "venta de montacargas")
   claimChecks            ClaimCheck[]
   agentConversations     AgentConversation[]
+  brandTerms             String[]  @default([])  // términos de marca para filtro marca/sin marca
+  seoDailySnapshots      SeoDailySnapshot[]
+  queryDailySnapshots    QueryDailySnapshot[]
 }
 
 model Site {
@@ -439,6 +442,58 @@ model QueryMetric {
   @@unique([siteId, query, page, date], name: "siteId_query_page_date")
   @@index([siteId, date])
   @@index([siteId, query])
+}
+
+// ─── Dashboard Snapshots ─────────────────────────────────────────────────────
+
+model SeoDailySnapshot {
+  id              String   @id @default(cuid())
+  clientId        String
+  client          Client   @relation(fields: [clientId], references: [id])
+  date            DateTime @db.Date
+  device          String   @default("all")  // "all" | "mobile" | "desktop" | "tablet"
+  country         String   @default("all")  // ISO 3166 alpha-3 o "all"
+  clicks          Int      @default(0)
+  impressions     Int      @default(0)
+  ctr             Float?
+  position        Float?
+  sessionsOrganic Int?
+  conversionsOrganic Int?
+
+  @@unique([clientId, date, device, country])
+  @@index([clientId, date])
+}
+
+model QueryDailySnapshot {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id])
+  date        DateTime @db.Date
+  query       String
+  page        String?
+  device      String   @default("all")
+  country     String   @default("all")
+  clicks      Int      @default(0)
+  impressions Int      @default(0)
+  ctr         Float?
+  position    Float?
+
+  @@unique([clientId, date, query, page, device, country])
+  @@index([clientId, date])
+  @@index([clientId, query])
+}
+
+model KeywordIntent {
+  id              String    @id @default(cuid())
+  keyword         String
+  language        String    @default("es")  // ISO 639-1
+  mainIntent      String    // informational | commercial | transactional | navigational
+  secondaryIntents String[] @default([])
+  isQuestion      Boolean   @default(false)
+  classifiedAt    DateTime  @default(now())
+
+  @@unique([keyword, language])
+  @@index([keyword])
 }
 
 // ─── PageSpeed Metrics ───────────────────────────────────────────────────────

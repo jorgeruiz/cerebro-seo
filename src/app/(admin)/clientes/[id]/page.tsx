@@ -4,32 +4,21 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getServiceOAuth2Client } from "@/lib/google-oauth";
-import { GoogleSearchConsoleProvider } from "@/server/providers/google-search-console";
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
-  Activity,
   Settings,
 } from "lucide-react";
-import { ClientPortadaChart } from "./ClientPortadaChart";
-import { GscConnectSection } from "./GscConnectSection";
-import { GscSnapshotCards } from "./GscSnapshotCards";
-import { Ga4SnapshotCards } from "./Ga4SnapshotCards";
 import { InsightCards } from "./InsightCards";
 import { CycleCloseButton } from "./CycleCloseButton";
-import { SectionHeader } from "@/components/ui-darkui";
 import { buttonVariants } from "@/components/ui/button";
-import { getGscSnapshot, getGa4Snapshot } from "./actions";
-import type { DailyGscMetric } from "@/server/providers/google-search-console";
-import type { GscSnapshot, Ga4Snapshot } from "./actions";
+import { DashboardPanel } from "./DashboardPanel";
 import { env } from "@/env";
 
 async function getClientData(id: string) {
   return prisma.client.findUnique({
     where: { id },
-    // services: incluido implícitamente (campo escalar, no relación)
     include: {
       sites: { take: 1 },
       cycles: {
@@ -54,7 +43,6 @@ async function getClientData(id: string) {
           },
         },
       },
-      keywords: { where: { isPriority: true }, take: 10 },
       insights: {
         where: { dismissed: false, acknowledgedAt: null },
         orderBy: [{ severity: "desc" }, { generatedAt: "desc" }],
@@ -64,22 +52,12 @@ async function getClientData(id: string) {
   });
 }
 
-function getDateRange(daysBack: number) {
-  const end = new Date();
-  const start = new Date(Date.now() - (daysBack - 1) * 86400000);
-  return {
-    startDate: start.toISOString().split("T")[0],
-    endDate: end.toISOString().split("T")[0],
-  };
-}
-
 const CYCLE_STATUS_LABEL: Record<string, { label: string; color: string }> = {
   ACTIVE: { label: "Mes activo", color: "bg-primary/10 border-ds-gd text-ds-green" },
   PLANNING: { label: "Planificando", color: "bg-ds-blue/10 border-ds-blue/40 text-ds-blue" },
   CLOSING: { label: "Cerrando mes", color: "bg-ds-orange/10 border-ds-orange/40 text-ds-orange" },
   CLOSED: { label: "Cerrado", color: "bg-muted border-border text-muted-foreground" },
 };
-
 
 export default async function ClienteDetallePage({
   params,
@@ -93,73 +71,14 @@ export default async function ClienteDetallePage({
 
   if (!client) notFound();
 
-  // Todos los usuarios autenticados pueden ver cualquier cliente activo.
-  // ClientUser granular está dormido — reservado para Fase 2 si se necesita restricción por cuenta.
-
-  const site = client.sites[0];
-
-  // Fetch GSC + GA4 con el token del usuario actual
-  let gscData: DailyGscMetric[] | null = null;
-  let gscSnapshot: GscSnapshot | null = null;
-  let ga4Snapshot: Ga4Snapshot | null = null;
-
-  if (site) {
-    const oauth = await getServiceOAuth2Client();
-
-    if (oauth) {
-      // GSC — siempre pedimos 365 días para que el selector 12m funcione sin nueva llamada
-      if (site.gscProperty) {
-        const { startDate, endDate } = getDateRange(365);
-        try {
-          const gsc = new GoogleSearchConsoleProvider(oauth);
-          [gscData, gscSnapshot] = await Promise.all([
-            gsc.getDailyMetrics(site.gscProperty, startDate, endDate),
-            getGscSnapshot(client.id),
-          ]);
-          await prisma.apiUsage.create({
-            data: {
-              provider: "gsc",
-              endpoint: "searchanalytics.query",
-              cost: 0,
-              clientId: client.id,
-            },
-          });
-        } catch (err) {
-          console.error("[GSC] Error fetching metrics:", err);
-        }
-      }
-
-      // GA4 — snapshot 28d con deltas vs 28d anteriores
-      try {
-        ga4Snapshot = await getGa4Snapshot(client.id);
-        if (ga4Snapshot) {
-          await prisma.apiUsage.create({
-            data: {
-              provider: "ga4",
-              endpoint: "properties.runReport",
-              cost: 0,
-              clientId: client.id,
-            },
-          });
-        }
-      } catch (err) {
-        console.error("[GA4] Error fetching snapshot:", err);
-      }
-    }
-  }
-
   const hasSeo = client.services.includes("seo");
   const isAdmin = session?.user?.role === "ADMIN";
-
-  // Próximos pasos sugeridos — solo para clientes con servicio SEO
-  // NextStepPlan retirado en S2c — las recomendaciones ahora vienen del Plan Mensual
 
   const cycle = client.cycles[0];
   const cycleStatus = cycle ? CYCLE_STATUS_LABEL[cycle.status] : null;
   const pendingTasks = cycle?.tasks.filter((t) => t.status !== "DONE") ?? [];
   const criticalInsights = client.insights.filter((i) => i.severity === "critical");
 
-  // Piloto de InsightsAgent: solo para clientes en INSIGHTS_PILOT_CLIENT_IDS
   const pilotIds = env.INSIGHTS_PILOT_CLIENT_IDS
     ?.split(",").map((s) => s.trim()).filter(Boolean);
   const isPilotClient = !pilotIds || pilotIds.length === 0 || pilotIds.includes(client.id);
@@ -167,7 +86,7 @@ export default async function ClienteDetallePage({
   return (
     <div className="min-h-full">
       <div className="p-4 sm:p-6 lg:p-8 space-y-8">
-        {/* Inline page header */}
+        {/* Header */}
         <div className="flex flex-col gap-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -216,53 +135,20 @@ export default async function ClienteDetallePage({
             )}
           </div>
         </div>
-        {/* Snapshot GSC 28d — solo si hay propiedad configurada y datos */}
-        {gscSnapshot && (
-          <section>
-            <SectionHeader>Orgánico · últimos 28 días</SectionHeader>
-            <GscSnapshotCards snapshot={gscSnapshot} />
-          </section>
+
+        {/* SEO Dashboard — reads from snapshots, no API calls */}
+        {hasSeo && (
+          <DashboardPanel clientId={client.id} />
         )}
 
-        {/* Gráfica principal GSC */}
-        <section>
-          <SectionHeader>Tráfico orgánico</SectionHeader>
-          <div className="bg-card rounded-xl border border-border p-6">
-            {site?.gscProperty ? (
-              <ClientPortadaChart data={gscData} />
-            ) : (
-              <GscConnectSection clientId={client.id} />
-            )}
-          </div>
-        </section>
-
-        {/* GA4 snapshot 28d con deltas */}
-        <section>
-          <SectionHeader>Analytics · últimos 28 días</SectionHeader>
-          {ga4Snapshot ? (
-            <Ga4SnapshotCards snapshot={ga4Snapshot} />
-          ) : site?.ga4Property ? (
-            <div className="bg-card rounded-xl border border-border p-6 h-32 flex flex-col items-center justify-center gap-2 text-center">
-              <p className="text-sm font-medium text-muted-foreground">Sin datos de Analytics disponibles</p>
-              <p className="text-xs text-muted-foreground/60 max-w-xs">
-                No se pudieron cargar los datos de GA4. Si acabas de reconectar, vuelve a cargar.
-              </p>
-            </div>
-          ) : (
-            <div className="bg-card rounded-xl border border-border p-6 h-32 flex flex-col items-center justify-center gap-2 text-center">
-              <Activity className="h-6 w-6 text-muted-foreground/30" />
-              <p className="text-sm font-medium text-muted-foreground">Google Analytics no configurado</p>
-              <p className="text-xs text-muted-foreground/60 max-w-xs">
-                Agrega el ID de propiedad GA4 en los ajustes del cliente para ver datos de Analytics.
-              </p>
-            </div>
-          )}
-        </section>
-
-        {/* Insights proactivos */}
+        {/* Insights */}
         {hasSeo && (
           <section>
-            <SectionHeader>Insights del sistema</SectionHeader>
+            <div className="flex items-center gap-2.5 font-mono text-[0.7rem] text-muted-foreground uppercase tracking-[0.1em] mb-5">
+              <span className="text-primary">{"//"}</span>
+              <span>Insights del sistema</span>
+              <span className="flex-1 h-px bg-border" />
+            </div>
             <InsightCards
               insights={client.insights}
               clientId={client.id}
@@ -282,8 +168,7 @@ export default async function ClienteDetallePage({
             )}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-
-            {/* Bloque 1 — Estrategia del mes */}
+            {/* Estrategia */}
             <div className="bg-card rounded-xl border border-border p-5">
               <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-3">Estrategia</p>
               {cycle?.focus ? (
@@ -299,24 +184,17 @@ export default async function ClienteDetallePage({
                       ))}
                     </ul>
                   )}
-                  {cycle.strategySummary && (
-                    <p className="text-xs text-muted-foreground/60 mt-3 leading-relaxed">{cycle.strategySummary}</p>
-                  )}
                 </>
               ) : (
-                <p className="text-xs text-muted-foreground/60 leading-relaxed">
-                  Sin estrategia capturada en Notion para este mes.
-                </p>
+                <p className="text-xs text-muted-foreground/60">Sin estrategia para este mes.</p>
               )}
             </div>
 
-            {/* Bloque 2 — Tareas activas */}
+            {/* Tareas activas */}
             <div className="bg-card rounded-xl border border-border p-5">
               <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-3">Tareas activas</p>
               {pendingTasks.length === 0 ? (
-                <p className="text-xs text-muted-foreground/60">
-                  Sin tareas activas para este mes.
-                </p>
+                <p className="text-xs text-muted-foreground/60">Sin tareas activas.</p>
               ) : (
                 <ul className="space-y-2">
                   {pendingTasks.slice(0, 5).map((task) => {
@@ -324,58 +202,42 @@ export default async function ClienteDetallePage({
                       IN_PROGRESS: "bg-ds-blue/10 text-ds-blue",
                       BLOCKED:     "bg-destructive/10 text-destructive",
                       PENDING:     "bg-muted text-muted-foreground",
-                      DONE:        "bg-primary/10 text-ds-green",
                     };
                     const statusLabels: Record<string, string> = {
-                      IN_PROGRESS: "En curso",
-                      BLOCKED:     "Bloqueada",
-                      PENDING:     "Pendiente",
-                      DONE:        "Completada",
+                      IN_PROGRESS: "En curso", BLOCKED: "Bloqueada", PENDING: "Pendiente",
                     };
                     return (
                       <li key={task.id} className="flex items-start gap-2">
                         <span className={`shrink-0 text-[10px] font-mono uppercase tracking-wide px-1.5 py-0.5 rounded mt-0.5 ${statusColors[task.status] ?? "bg-muted text-muted-foreground"}`}>
                           {statusLabels[task.status] ?? task.status}
                         </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-foreground leading-tight truncate">{task.title}</p>
-                          {task.assignedTo && (
-                            <p className="text-[10px] text-muted-foreground mt-0.5 font-mono">{task.assignedTo}</p>
-                          )}
-                        </div>
+                        <p className="text-xs font-medium text-foreground leading-tight truncate">{task.title}</p>
                       </li>
                     );
                   })}
                   {pendingTasks.length > 5 && (
-                    <li className="text-xs text-primary pt-1 font-mono">
-                      +{pendingTasks.length - 5} tareas más
-                    </li>
+                    <li className="text-xs text-primary pt-1 font-mono">+{pendingTasks.length - 5} más</li>
                   )}
                 </ul>
               )}
             </div>
 
-            {/* Bloque 3 — Hipótesis del mes */}
+            {/* Hipótesis */}
             <div className="bg-card rounded-xl border border-border p-5">
               <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-3">Hipótesis</p>
               {(cycle?.hypotheses ?? []).length === 0 ? (
-                <p className="text-xs text-muted-foreground/60">
-                  Sin hipótesis registradas para este ciclo.
-                </p>
+                <p className="text-xs text-muted-foreground/60">Sin hipótesis.</p>
               ) : (
                 <ul className="space-y-2">
                   {(cycle?.hypotheses ?? []).slice(0, 5).map((h) => {
                     const validColors: Record<string, string> = {
-                      PENDING:   "bg-ds-yellow/10 text-ds-yellow",
+                      PENDING: "bg-ds-yellow/10 text-ds-yellow",
                       VALIDATED: "bg-primary/10 text-ds-green",
-                      REFUTED:   "bg-destructive/10 text-destructive",
-                      PARTIAL:   "bg-ds-orange/10 text-ds-orange",
+                      REFUTED: "bg-destructive/10 text-destructive",
+                      PARTIAL: "bg-ds-orange/10 text-ds-orange",
                     };
                     const validLabels: Record<string, string> = {
-                      PENDING:   "Pendiente",
-                      VALIDATED: "Validada",
-                      REFUTED:   "Refutada",
-                      PARTIAL:   "Parcial",
+                      PENDING: "Pendiente", VALIDATED: "Validada", REFUTED: "Refutada", PARTIAL: "Parcial",
                     };
                     return (
                       <li key={h.id} className="flex items-start gap-2">
@@ -391,7 +253,6 @@ export default async function ClienteDetallePage({
             </div>
           </div>
         </section>
-
       </div>
     </div>
   );
