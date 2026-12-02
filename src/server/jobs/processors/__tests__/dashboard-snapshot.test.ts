@@ -15,13 +15,12 @@ describe("Dashboard snapshot processor", () => {
     expect(source).toContain("queryDailySnapshot");
   });
 
-  it("fetches site-level totals from GSC API (dimensions: date)", () => {
+  it("fetches GSC with dimensions: date+device+country", () => {
     const source = readFileSync(
       join(ROOT, "src/server/jobs/processors/dashboard-snapshot-processor.ts"),
       "utf-8",
     );
-    // Uses GSC searchanalytics.query with dimensions: ["date"] for accurate site-level totals
-    expect(source).toContain('dimensions: ["date"]');
+    expect(source).toContain('dimensions: ["date", "device", "country"]');
     expect(source).toContain("searchanalytics.query");
     expect(source).toContain("getServiceOAuth2Client");
   });
@@ -118,6 +117,51 @@ describe("Dashboard data layer — delta calculations", () => {
     );
     // For position: negative delta = improvement
     expect(source).toContain('kpi.format === "position"');
+  });
+});
+
+describe("Dashboard snapshot — device×country breakdown", () => {
+  it("stores per device×country rows from GSC", () => {
+    const source = readFileSync(
+      join(ROOT, "src/server/jobs/processors/dashboard-snapshot-processor.ts"),
+      "utf-8",
+    );
+    // GSC returns DESKTOP/MOBILE/TABLET and 3-letter country codes
+    expect(source).toContain(".toLowerCase()"); // normalizes device/country
+    expect(source).toContain("const dev =");
+    expect(source).toContain("const cty =");
+  });
+
+  it("dashboard-actions sums across device×country for 'all' filter", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/dashboard-actions.ts"),
+      "utf-8",
+    );
+    // Uses SQL SUM + GROUP BY date, not WHERE device='all'
+    expect(source).toContain("SUM(clicks)::bigint");
+    expect(source).toContain("deviceFilter");
+    expect(source).toContain("countryFilter");
+  });
+});
+
+describe("Dashboard data layer — section filter", () => {
+  it("falls back to PageMetric when section is active", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/dashboard-actions.ts"),
+      "utf-8",
+    );
+    expect(source).toContain("sectionActive");
+    expect(source).toContain("PageMetric");
+    expect(source).toContain("url LIKE");
+  });
+
+  it("UI shows section warning notice", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/DashboardPanel.tsx"),
+      "utf-8",
+    );
+    expect(source).toContain("sectionActive");
+    expect(source).toContain("nivel página");
   });
 });
 

@@ -60,6 +60,7 @@ export interface DashboardData {
   rankDistribution: Array<{ date: string; top3: number; top10: number; top20: number }>;
   taskMarkers: TaskMarker[];
   hasData: boolean;
+  sectionActive: boolean;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -108,29 +109,101 @@ export async function getDashboardData(
 ): Promise<DashboardData> {
   const { from, to } = getRangeDate(filters.range, filters.customFrom);
   const compRange = getComparisonRange(from, to, filters.compare);
+  const sectionActive = !!filters.section?.trim();
 
   // ── SEO daily snapshots ─────────────────────────────────────────────
-  const seoRows = await prisma.seoDailySnapshot.findMany({
-    where: {
-      clientId,
-      date: { gte: from, lte: to },
-      device: filters.device || "all",
-      country: filters.country || "all",
-    },
-    orderBy: { date: "asc" },
-  });
+  // Rows are stored per device×country. "all" = sum across all.
+  // When section is active, fall back to PageMetric (page-level by URL prefix).
+  const deviceFilter = filters.device && filters.device !== "all" ? filters.device : null;
+  const countryFilter = filters.country && filters.country !== "all" ? filters.country : null;
+
+  type SeoAggRow = { date: Date; clicks: bigint; impressions: bigint; avg_ctr: number | null; avg_position: number | null; sessions: bigint | null; conversions: bigint | null };
+
+  // When section filter is active, query PageMetric by URL prefix instead of snapshots
+  const siteForSection = sectionActive
+    ? await prisma.site.findFirst({ where: { clientId }, select: { id: true } })
+    : null;
+
+  const seoAgg = sectionActive && siteForSection
+    ? await prisma.$queryRaw<SeoAggRow[]>`
+      SELECT
+        date,
+        SUM(clicks)::bigint AS clicks,
+        SUM(impressions)::bigint AS impressions,
+        CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::float / SUM(impressions) ELSE NULL END AS avg_ctr,
+        CASE WHEN COUNT(*) FILTER (WHERE position IS NOT NULL) > 0
+             THEN SUM(position * impressions) / NULLIF(SUM(CASE WHEN position IS NOT NULL THEN impressions ELSE 0 END), 0)
+             ELSE NULL END AS avg_position,
+        SUM(sessions)::bigint AS sessions,
+        SUM(conversions)::bigint AS conversions
+      FROM "PageMetric"
+      WHERE "siteId" = ${siteForSection.id}
+        AND date >= ${from} AND date <= ${to}
+        AND url LIKE ${filters.section + "%"}
+      GROUP BY date
+      ORDER BY date
+    `
+    : await prisma.$queryRaw<SeoAggRow[]>`
+    SELECT
+      date,
+      SUM(clicks)::bigint AS clicks,
+      SUM(impressions)::bigint AS impressions,
+      CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::float / SUM(impressions) ELSE NULL END AS avg_ctr,
+      CASE WHEN COUNT(*) FILTER (WHERE position IS NOT NULL) > 0
+           THEN SUM(position * impressions) / NULLIF(SUM(CASE WHEN position IS NOT NULL THEN impressions ELSE 0 END), 0)
+           ELSE NULL END AS avg_position,
+      SUM("sessionsOrganic")::bigint AS sessions,
+      SUM("conversionsOrganic")::bigint AS conversions
+    FROM "SeoDailySnapshot"
+    WHERE "clientId" = ${clientId}
+      AND date >= ${from} AND date <= ${to}
+      ${deviceFilter ? prisma.$queryRaw`AND device = ${deviceFilter}` : prisma.$queryRaw``}
+      ${countryFilter ? prisma.$queryRaw`AND country = ${countryFilter}` : prisma.$queryRaw``}
+    GROUP BY date
+    ORDER BY date
+  `;
+
+  // Map to simpler structure
+  const seoRows = seoAgg.map((r) => ({
+    date: r.date,
+    clicks: Number(r.clicks),
+    impressions: Number(r.impressions),
+    ctr: r.avg_ctr,
+    position: r.avg_position,
+    sessionsOrganic: r.sessions ? Number(r.sessions) : null,
+    conversionsOrganic: r.conversions ? Number(r.conversions) : null,
+  }));
 
   let compSeoRows: typeof seoRows = [];
   if (compRange) {
-    compSeoRows = await prisma.seoDailySnapshot.findMany({
-      where: {
-        clientId,
-        date: { gte: compRange.from, lte: compRange.to },
-        device: filters.device || "all",
-        country: filters.country || "all",
-      },
-      orderBy: { date: "asc" },
-    });
+    const compAgg = await prisma.$queryRaw<SeoAggRow[]>`
+      SELECT
+        date,
+        SUM(clicks)::bigint AS clicks,
+        SUM(impressions)::bigint AS impressions,
+        CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::float / SUM(impressions) ELSE NULL END AS avg_ctr,
+        CASE WHEN COUNT(*) FILTER (WHERE position IS NOT NULL) > 0
+             THEN SUM(position * impressions) / NULLIF(SUM(CASE WHEN position IS NOT NULL THEN impressions ELSE 0 END), 0)
+             ELSE NULL END AS avg_position,
+        SUM("sessionsOrganic")::bigint AS sessions,
+        SUM("conversionsOrganic")::bigint AS conversions
+      FROM "SeoDailySnapshot"
+      WHERE "clientId" = ${clientId}
+        AND date >= ${compRange.from} AND date <= ${compRange.to}
+        ${deviceFilter ? prisma.$queryRaw`AND device = ${deviceFilter}` : prisma.$queryRaw``}
+        ${countryFilter ? prisma.$queryRaw`AND country = ${countryFilter}` : prisma.$queryRaw``}
+      GROUP BY date
+      ORDER BY date
+    `;
+    compSeoRows = compAgg.map((r) => ({
+      date: r.date,
+      clicks: Number(r.clicks),
+      impressions: Number(r.impressions),
+      ctr: r.avg_ctr,
+      position: r.avg_position,
+      sessionsOrganic: r.sessions ? Number(r.sessions) : null,
+      conversionsOrganic: r.conversions ? Number(r.conversions) : null,
+    }));
   }
 
   // ── KPIs ────────────────────────────────────────────────────────────
@@ -370,5 +443,6 @@ export async function getDashboardData(
     })),
     taskMarkers,
     hasData: seoRows.length > 0,
+    sectionActive,
   };
 }

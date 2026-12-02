@@ -392,6 +392,15 @@ export function DashboardPanel({ clientId }: { clientId: string }) {
         </div>
       )}
 
+      {/* Section notice */}
+      {data.sectionActive && (
+        <div className="bg-amber-50 border border-amber-200 rounded px-3 py-1.5">
+          <p className="text-[0.6rem] text-amber-700 font-mono">
+            Con sección activa, los totales son a nivel página (no sitio completo).
+          </p>
+        </div>
+      )}
+
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         {data.kpis.map((kpi) => (

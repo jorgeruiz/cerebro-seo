@@ -89,30 +89,32 @@ export async function runDashboardSnapshotProcessor(
     if (chunkEnd > now) chunkEnd.setTime(now.getTime());
 
     try {
+      // dimensions: ["date","device","country"] — one row per combination.
+      // "all" totals are computed by summing at query time.
       const { data: gscData } = await sc.searchanalytics.query({
         siteUrl: site.gscProperty!,
         requestBody: {
           startDate: toGscDate(chunkStart),
           endDate: toGscDate(chunkEnd),
-          dimensions: ["date"],
-          rowLimit: 500,
+          dimensions: ["date", "device", "country"],
+          rowLimit: 25000,
         },
       });
 
       for (const row of gscData.rows ?? []) {
-        const dateStr = row.keys?.[0];
+        const [dateStr, device, country] = row.keys ?? [];
         if (!dateStr) continue;
 
         const date = new Date(dateStr);
+        const dev = (device ?? "DESKTOP").toLowerCase(); // GSC returns DESKTOP/MOBILE/TABLET
+        const cty = (country ?? "???").toLowerCase();    // GSC returns 3-letter ISO codes
+
         await prisma.seoDailySnapshot.upsert({
           where: {
-            clientId_date_device_country: { clientId, date, device: "all", country: "all" },
+            clientId_date_device_country: { clientId, date, device: dev, country: cty },
           },
           create: {
-            clientId,
-            date,
-            device: "all",
-            country: "all",
+            clientId, date, device: dev, country: cty,
             clicks: row.clicks ?? 0,
             impressions: row.impressions ?? 0,
             ctr: row.ctr != null ? +(row.ctr).toFixed(4) : null,
@@ -152,9 +154,11 @@ export async function runDashboardSnapshotProcessor(
     GROUP BY date
   `;
 
+  // GA4 doesn't break down by device/country in our PageMetric model,
+  // so we apply the total to all snapshot rows for that date.
   for (const row of ga4Daily) {
     await prisma.seoDailySnapshot.updateMany({
-      where: { clientId, date: row.date, device: "all", country: "all" },
+      where: { clientId, date: row.date },
       data: {
         sessionsOrganic: row.sessions ? Number(row.sessions) : null,
         conversionsOrganic: row.conversions ? Number(row.conversions) : null,
