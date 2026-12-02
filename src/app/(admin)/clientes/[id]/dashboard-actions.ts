@@ -46,6 +46,11 @@ export interface QueryRow {
   deltaPosition: number | null;
 }
 
+export interface TaskMarker {
+  date: string;
+  title: string;
+}
+
 export interface DashboardData {
   kpis: KpiData[];
   current: DailyPoint[];
@@ -53,6 +58,7 @@ export interface DashboardData {
   queries: QueryRow[];
   intentBreakdown: Array<{ date: string; informational: number; commercial: number; transactional: number; navigational: number }>;
   rankDistribution: Array<{ date: string; top3: number; top10: number; top20: number }>;
+  taskMarkers: TaskMarker[];
   hasData: boolean;
 }
 
@@ -185,8 +191,10 @@ export async function getDashboardData(
   const brandTerms = (client?.brandTerms ?? []).map((t) => t.toLowerCase());
 
   // Aggregate queries for the period
+  // Aggregate queries with top page (for section filter)
   const queryAgg = await prisma.$queryRaw<Array<{
     query: string;
+    top_page: string | null;
     clicks: bigint;
     impressions: bigint;
     avg_ctr: number | null;
@@ -194,6 +202,7 @@ export async function getDashboardData(
   }>>`
     SELECT
       query,
+      (ARRAY_AGG(page ORDER BY clicks DESC))[1] AS top_page,
       SUM(clicks)::bigint AS clicks,
       SUM(impressions)::bigint AS impressions,
       CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::float / SUM(impressions) ELSE NULL END AS avg_ctr,
@@ -256,6 +265,7 @@ export async function getDashboardData(
       deltaClicks: comp ? Number(q.clicks) - comp.clicks : null,
       deltaPosition: comp?.position && q.avg_position ? +(comp.position - q.avg_position).toFixed(1) : null,
       _branded: isBranded,
+      _topPage: q.top_page,
     };
   });
 
@@ -263,11 +273,17 @@ export async function getDashboardData(
   if (filters.brand === "branded") queries = queries.filter((q) => (q as unknown as { _branded: boolean })._branded);
   if (filters.brand === "non-branded") queries = queries.filter((q) => !(q as unknown as { _branded: boolean })._branded);
   if (filters.intent && filters.intent !== "all") queries = queries.filter((q) => q.intent === filters.intent);
-  // Section filter: future work (needs page-level join)
+  if (filters.section) {
+    const sectionPrefix = filters.section.toLowerCase();
+    queries = queries.filter((q) => {
+      const page = (q as unknown as { _topPage?: string })._topPage;
+      return page ? page.toLowerCase().includes(sectionPrefix) : false;
+    });
+  }
 
-  // Clean up internal field
-  queries = queries.map(({ ...q }) => {
-    const { _branded: _, ...clean } = q as unknown as QueryRow & { _branded: boolean };
+  // Clean up internal fields
+  queries = queries.map((q) => {
+    const { _branded: _, _topPage: _p, ...clean } = q as unknown as QueryRow & { _branded: boolean; _topPage?: string };
     return clean;
   });
 
@@ -322,6 +338,24 @@ export async function getDashboardData(
     ORDER BY date
   `;
 
+  // ── Task markers (completed tasks from plan/cycle in the period) ────
+  const completedTasks = await prisma.planTask.findMany({
+    where: {
+      plan: { clientId },
+      status: "DONE",
+      completedAt: { gte: from, lte: to },
+    },
+    select: { title: true, completedAt: true },
+    orderBy: { completedAt: "asc" },
+  });
+
+  const taskMarkers: TaskMarker[] = completedTasks
+    .filter((t) => t.completedAt)
+    .map((t) => ({
+      date: t.completedAt!.toISOString().slice(0, 10),
+      title: t.title,
+    }));
+
   return {
     kpis,
     current,
@@ -334,6 +368,7 @@ export async function getDashboardData(
       top10: Number(r.top10),
       top20: Number(r.top20),
     })),
+    taskMarkers,
     hasData: seoRows.length > 0,
   };
 }

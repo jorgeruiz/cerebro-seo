@@ -1,14 +1,15 @@
 "use client";
 
 import { useState, useTransition, useCallback, useEffect } from "react";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import {
   TrendingUp, TrendingDown, Minus, Download, Loader2,
-  Search, HelpCircle,
+  Search, HelpCircle, CheckCircle2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  CartesianGrid, Legend,
+  CartesianGrid, Legend, ReferenceLine,
 } from "recharts";
 import { getDashboardData, type DashboardData, type DashboardFilters, type KpiData, type QueryRow } from "./dashboard-actions";
 
@@ -65,6 +66,32 @@ function FilterBar({
         ))}
       </select>
 
+      {/* Device */}
+      <select
+        value={filters.device}
+        onChange={(e) => onChange({ device: e.target.value })}
+        className="font-mono text-[0.6rem] bg-card border border-border rounded px-2 py-1 text-foreground"
+      >
+        <option value="all">Todo dispositivo</option>
+        <option value="mobile">Móvil</option>
+        <option value="desktop">Escritorio</option>
+        <option value="tablet">Tablet</option>
+      </select>
+
+      {/* Country */}
+      <select
+        value={filters.country}
+        onChange={(e) => onChange({ country: e.target.value })}
+        className="font-mono text-[0.6rem] bg-card border border-border rounded px-2 py-1 text-foreground"
+      >
+        <option value="all">Todo país</option>
+        <option value="mex">México</option>
+        <option value="usa">Estados Unidos</option>
+        <option value="esp">España</option>
+        <option value="col">Colombia</option>
+        <option value="arg">Argentina</option>
+      </select>
+
       {/* Brand filter */}
       <select
         value={filters.brand}
@@ -88,6 +115,15 @@ function FilterBar({
         <option value="transactional">Transaccional</option>
         <option value="navigational">Navegacional</option>
       </select>
+
+      {/* Section (URL prefix) */}
+      <input
+        type="text"
+        value={filters.section}
+        onChange={(e) => onChange({ section: e.target.value })}
+        placeholder="/blog, /servicios..."
+        className="font-mono text-[0.6rem] bg-card border border-border rounded px-2 py-1 text-foreground w-32 placeholder:text-muted-foreground/50"
+      />
     </div>
   );
 }
@@ -277,15 +313,22 @@ function QueryTable({ queries }: { queries: QueryRow[] }) {
 // ─── Main Dashboard ─────────────────────────────────────────────────────────
 
 export function DashboardPanel({ clientId }: { clientId: string }) {
-  const [filters, setFilters] = useState<DashboardFilters>({
-    range: "28d",
-    compare: "previous",
-    device: "all",
-    country: "all",
-    brand: "all",
-    intent: "all",
-    section: "",
-  });
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  // Read filters from URL searchParams with defaults
+  const filtersFromUrl: DashboardFilters = {
+    range: (searchParams.get("range") as DashboardFilters["range"]) || "28d",
+    compare: (searchParams.get("compare") as DashboardFilters["compare"]) || "previous",
+    device: searchParams.get("device") || "all",
+    country: searchParams.get("country") || "all",
+    brand: (searchParams.get("brand") as DashboardFilters["brand"]) || "all",
+    intent: searchParams.get("intent") || "all",
+    section: searchParams.get("section") || "",
+  };
+
+  const [filters, setFilters] = useState<DashboardFilters>(filtersFromUrl);
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, startTransition] = useTransition();
 
@@ -299,7 +342,19 @@ export function DashboardPanel({ clientId }: { clientId: string }) {
   useEffect(() => { fetchData(); }, [fetchData]);
 
   function updateFilters(partial: Partial<DashboardFilters>) {
-    setFilters((prev) => ({ ...prev, ...partial }));
+    const next = { ...filters, ...partial };
+    setFilters(next);
+    // Sync to URL searchParams
+    const params = new URLSearchParams();
+    if (next.range !== "28d") params.set("range", next.range);
+    if (next.compare !== "previous") params.set("compare", next.compare);
+    if (next.device !== "all") params.set("device", next.device);
+    if (next.country !== "all") params.set("country", next.country);
+    if (next.brand !== "all") params.set("brand", next.brand);
+    if (next.intent !== "all") params.set("intent", next.intent);
+    if (next.section) params.set("section", next.section);
+    const qs = params.toString();
+    router.replace(`${pathname}${qs ? `?${qs}` : ""}`, { scroll: false });
   }
 
   if (!data) {
@@ -353,10 +408,30 @@ export function DashboardPanel({ clientId }: { clientId: string }) {
             <XAxis
               dataKey="date"
               tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-              tickFormatter={(v) => v.slice(5)} // MM-DD
+              tickFormatter={(v: string) => v.slice(5)}
             />
             <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} />
-            <Tooltip contentStyle={{ fontSize: 11, background: "hsl(var(--card))", border: "1px solid hsl(var(--border))" }} />
+            <Tooltip
+              content={({ active, payload, label }) => {
+                if (!active || !payload?.length) return null;
+                const tasks = data.taskMarkers.filter((m) => m.date === label);
+                return (
+                  <div className="bg-card border border-border rounded p-2 shadow-lg">
+                    <p className="font-mono text-[0.6rem] text-muted-foreground mb-1">{String(label)}</p>
+                    {payload.map((p, i) => (
+                      <p key={i} className="text-[0.65rem]" style={{ color: String(p.color) }}>
+                        {p.name}: {(p.value as number)?.toLocaleString()}
+                      </p>
+                    ))}
+                    {tasks.map((t, i) => (
+                      <p key={`t${i}`} className="text-[0.6rem] text-emerald-500 mt-1 flex items-center gap-1">
+                        <CheckCircle2 className="h-2.5 w-2.5 inline" /> {t.title}
+                      </p>
+                    ))}
+                  </div>
+                );
+              }}
+            />
             <Line type="monotone" dataKey="clicks" stroke="#6366f1" strokeWidth={2} dot={false} name="Clics" />
             {data.comparison.length > 0 && (
               <Line
@@ -371,6 +446,22 @@ export function DashboardPanel({ clientId }: { clientId: string }) {
                 opacity={0.4}
               />
             )}
+            {/* Task completion markers */}
+            {data.taskMarkers.map((marker, i) => (
+              <ReferenceLine
+                key={i}
+                x={marker.date}
+                stroke="#10b981"
+                strokeDasharray="3 3"
+                strokeWidth={1}
+                label={{
+                  value: "✓",
+                  position: "top",
+                  fill: "#10b981",
+                  fontSize: 12,
+                }}
+              />
+            ))}
           </LineChart>
         </ResponsiveContainer>
       </div>

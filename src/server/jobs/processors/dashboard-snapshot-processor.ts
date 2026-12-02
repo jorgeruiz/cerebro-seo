@@ -1,22 +1,25 @@
 /**
  * Dashboard Snapshot Processor
  *
- * Aggregates PageMetric (GSC+GA4) and QueryMetric into daily snapshots
- * for the client dashboard. Reads only from local DB — no external API calls.
+ * Fetches site-level daily totals from GSC API (dimensions: ["date"]) and
+ * GA4 aggregated sessions/conversions from PageMetric. Query snapshots come
+ * from QueryMetric which is already populated by gsc:page-metrics.
  *
- * On first run (no snapshots exist), triggers a 16-month backfill of
- * page-metrics, then aggregates once that data exists.
+ * SEO totals use GSC dimensions=["date"] (NOT summing page-level data)
+ * to match GSC UI numbers exactly.
  *
- * Daily run: aggregates the last 10 days (GSC late-arrival window).
+ * On first run, backfills 16 months of GSC data via API in monthly chunks.
+ * Daily run: last 10 days (GSC late-arrival window).
  */
 
 import { prisma } from "@/lib/db";
 import { dataCollectionQueue } from "@/server/jobs/queues";
+import { getServiceOAuth2Client } from "@/lib/google-oauth";
+import { google } from "googleapis";
 import { classifyKeywordIntents } from "./keyword-intent-processor";
 
 export interface DashboardSnapshotJobData {
   clientId: string;
-  /** Force full re-aggregation from all PageMetric data */
   fullRebuild?: boolean;
 }
 
@@ -24,13 +27,14 @@ export interface DashboardSnapshotResult {
   clientId: string;
   seoSnapshots: number;
   querySnapshots: number;
-  backfillTriggered: boolean;
+  backfillMonths: number;
+  intentClassified: number;
 }
 
-/**
- * Aggregates PageMetric → SeoDailySnapshot and QueryMetric → QueryDailySnapshot.
- * Device and country are "all" (aggregated) in this phase.
- */
+function toGscDate(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
 export async function runDashboardSnapshotProcessor(
   data: DashboardSnapshotJobData,
 ): Promise<DashboardSnapshotResult> {
@@ -38,85 +42,100 @@ export async function runDashboardSnapshotProcessor(
 
   const site = await prisma.site.findFirst({
     where: { clientId },
-    select: { id: true, gscProperty: true },
+    select: { id: true, gscProperty: true, ga4Property: true },
   });
 
-  if (!site) {
-    console.log(`[dashboard-snapshot] ${clientId}: no site, skipping`);
-    return { clientId, seoSnapshots: 0, querySnapshots: 0, backfillTriggered: false };
+  if (!site?.gscProperty) {
+    console.log(`[dashboard-snapshot] ${clientId}: no GSC property, skipping`);
+    return { clientId, seoSnapshots: 0, querySnapshots: 0, backfillMonths: 0, intentClassified: 0 };
   }
 
-  // Check if we have any snapshots already
-  const existingCount = await prisma.seoDailySnapshot.count({
-    where: { clientId },
-  });
-
-  // If no snapshots and we have a GSC property, trigger backfill first
-  if (existingCount === 0 && site.gscProperty && !fullRebuild) {
-    // Check if PageMetric has historical data
-    const oldestMetric = await prisma.pageMetric.findFirst({
-      where: { siteId: site.id, source: "gsc" },
-      orderBy: { date: "asc" },
-      select: { date: true },
-    });
-
-    if (!oldestMetric) {
-      // No data at all — trigger 16-month backfill of page-metrics
-      console.log(`[dashboard-snapshot] ${clientId}: no PageMetric data, triggering 16-month backfill`);
-      await dataCollectionQueue.add(
-        "gsc:page-metrics",
-        { clientId, months: 16 },
-        { jobId: `page-metrics-backfill-${clientId}-${Date.now()}` },
-      );
-      return { clientId, seoSnapshots: 0, querySnapshots: 0, backfillTriggered: true };
-    }
-
-    const monthsOfData = Math.ceil(
-      (Date.now() - oldestMetric.date.getTime()) / (30 * 86400000),
-    );
-    if (monthsOfData < 12) {
-      // Less than 12 months — trigger backfill for missing months
-      const monthsNeeded = Math.min(16, 16 - monthsOfData);
-      console.log(`[dashboard-snapshot] ${clientId}: only ${monthsOfData} months of data, backfilling ${monthsNeeded} more`);
-      await dataCollectionQueue.add(
-        "gsc:page-metrics",
-        { clientId, months: monthsNeeded },
-        { jobId: `page-metrics-backfill-${clientId}-${Date.now()}` },
-      );
-    }
+  const oauth = await getServiceOAuth2Client();
+  if (!oauth) {
+    console.warn(`[dashboard-snapshot] ${clientId}: no OAuth client`);
+    return { clientId, seoSnapshots: 0, querySnapshots: 0, backfillMonths: 0, intentClassified: 0 };
   }
 
-  // ── Aggregate SEO daily snapshots (GSC + GA4) ─────────────────────────
+  // ── Determine date range ──────────────────────────────────────────────
 
-  // Determine date range: last 10 days for daily, or all time for rebuild
   const now = new Date();
-  const fromDate = fullRebuild || existingCount === 0
-    ? new Date("2024-01-01")
-    : new Date(now.getTime() - 10 * 86400000);
+  const existingCount = await prisma.seoDailySnapshot.count({ where: { clientId } });
+  const isFirstRun = existingCount === 0 || fullRebuild;
 
-  // GSC daily aggregation
-  const gscDaily = await prisma.$queryRaw<Array<{
-    date: Date;
-    clicks: bigint;
-    impressions: bigint;
-    avg_ctr: number | null;
-    avg_position: number | null;
-  }>>`
-    SELECT
-      date,
-      SUM(clicks)::bigint AS clicks,
-      SUM(impressions)::bigint AS impressions,
-      CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::float / SUM(impressions) ELSE NULL END AS avg_ctr,
-      AVG(position) AS avg_position
-    FROM "PageMetric"
-    WHERE "siteId" = ${site.id}
-      AND source = 'gsc'
-      AND date >= ${fromDate}
-    GROUP BY date
-    ORDER BY date
-  `;
+  // GSC keeps 16 months of data
+  const BACKFILL_MONTHS = 16;
+  let fromDate: Date;
+  let backfillMonths = 0;
 
-  // GA4 daily aggregation
+  if (isFirstRun) {
+    fromDate = new Date(now.getFullYear(), now.getMonth() - BACKFILL_MONTHS, 1);
+    backfillMonths = BACKFILL_MONTHS;
+    console.log(`[dashboard-snapshot] ${clientId}: first run, backfilling ${BACKFILL_MONTHS} months from ${toGscDate(fromDate)}`);
+  } else {
+    fromDate = new Date(now.getTime() - 10 * 86400000);
+  }
+
+  // ── Fetch site-level daily totals from GSC (dimensions: ["date"]) ─────
+  // This matches GSC UI totals exactly — NOT summed from page or query data
+
+  const sc = google.webmasters({ version: "v3", auth: oauth });
+  let seoSnapshots = 0;
+
+  // Process in monthly chunks to stay within GSC limits
+  const chunkStart = new Date(fromDate);
+  while (chunkStart < now) {
+    const chunkEnd = new Date(chunkStart);
+    chunkEnd.setMonth(chunkEnd.getMonth() + 1);
+    if (chunkEnd > now) chunkEnd.setTime(now.getTime());
+
+    try {
+      const { data: gscData } = await sc.searchanalytics.query({
+        siteUrl: site.gscProperty!,
+        requestBody: {
+          startDate: toGscDate(chunkStart),
+          endDate: toGscDate(chunkEnd),
+          dimensions: ["date"],
+          rowLimit: 500,
+        },
+      });
+
+      for (const row of gscData.rows ?? []) {
+        const dateStr = row.keys?.[0];
+        if (!dateStr) continue;
+
+        const date = new Date(dateStr);
+        await prisma.seoDailySnapshot.upsert({
+          where: {
+            clientId_date_device_country: { clientId, date, device: "all", country: "all" },
+          },
+          create: {
+            clientId,
+            date,
+            device: "all",
+            country: "all",
+            clicks: row.clicks ?? 0,
+            impressions: row.impressions ?? 0,
+            ctr: row.ctr != null ? +(row.ctr).toFixed(4) : null,
+            position: row.position != null ? +(row.position).toFixed(1) : null,
+          },
+          update: {
+            clicks: row.clicks ?? 0,
+            impressions: row.impressions ?? 0,
+            ctr: row.ctr != null ? +(row.ctr).toFixed(4) : null,
+            position: row.position != null ? +(row.position).toFixed(1) : null,
+          },
+        });
+        seoSnapshots++;
+      }
+    } catch (err) {
+      console.error(`[dashboard-snapshot] ${clientId}: GSC fetch failed for ${toGscDate(chunkStart)}-${toGscDate(chunkEnd)}:`, err instanceof Error ? err.message : err);
+    }
+
+    chunkStart.setMonth(chunkStart.getMonth() + 1);
+  }
+
+  // ── Merge GA4 sessions/conversions from PageMetric ────────────────────
+
   const ga4Daily = await prisma.$queryRaw<Array<{
     date: Date;
     sessions: bigint | null;
@@ -131,54 +150,33 @@ export async function runDashboardSnapshotProcessor(
       AND source = 'ga4'
       AND date >= ${fromDate}
     GROUP BY date
-    ORDER BY date
   `;
 
-  const ga4Map = new Map(
-    ga4Daily.map((r) => [r.date.toISOString().slice(0, 10), r]),
-  );
-
-  let seoSnapshots = 0;
-  for (const row of gscDaily) {
-    const dateKey = row.date.toISOString().slice(0, 10);
-    const ga4 = ga4Map.get(dateKey);
-
-    await prisma.seoDailySnapshot.upsert({
-      where: {
-        clientId_date_device_country: {
-          clientId,
-          date: row.date,
-          device: "all",
-          country: "all",
-        },
-      },
-      create: {
-        clientId,
-        date: row.date,
-        device: "all",
-        country: "all",
-        clicks: Number(row.clicks),
-        impressions: Number(row.impressions),
-        ctr: row.avg_ctr ? +row.avg_ctr.toFixed(4) : null,
-        position: row.avg_position ? +row.avg_position.toFixed(1) : null,
-        sessionsOrganic: ga4?.sessions ? Number(ga4.sessions) : null,
-        conversionsOrganic: ga4?.conversions ? Number(ga4.conversions) : null,
-      },
-      update: {
-        clicks: Number(row.clicks),
-        impressions: Number(row.impressions),
-        ctr: row.avg_ctr ? +row.avg_ctr.toFixed(4) : null,
-        position: row.avg_position ? +row.avg_position.toFixed(1) : null,
-        sessionsOrganic: ga4?.sessions ? Number(ga4.sessions) : null,
-        conversionsOrganic: ga4?.conversions ? Number(ga4.conversions) : null,
+  for (const row of ga4Daily) {
+    await prisma.seoDailySnapshot.updateMany({
+      where: { clientId, date: row.date, device: "all", country: "all" },
+      data: {
+        sessionsOrganic: row.sessions ? Number(row.sessions) : null,
+        conversionsOrganic: row.conversions ? Number(row.conversions) : null,
       },
     });
-    seoSnapshots++;
   }
 
-  // ── Aggregate query daily snapshots ───────────────────────────────────
+  // ── Aggregate query snapshots from QueryMetric ────────────────────────
+  // Also trigger backfill of page-metrics if first run (populates QueryMetric)
 
-  // Top queries by clicks in the period (limit to avoid huge tables)
+  if (isFirstRun) {
+    const hasQueryData = await prisma.queryMetric.count({ where: { siteId: site.id } });
+    if (hasQueryData === 0) {
+      console.log(`[dashboard-snapshot] ${clientId}: no QueryMetric data, triggering page-metrics backfill`);
+      await dataCollectionQueue.add(
+        "gsc:page-metrics",
+        { clientId, months: BACKFILL_MONTHS },
+        { jobId: `page-metrics-backfill-${clientId}-${Date.now()}` },
+      );
+    }
+  }
+
   const queryDaily = await prisma.$queryRaw<Array<{
     date: Date;
     query: string;
@@ -189,9 +187,7 @@ export async function runDashboardSnapshotProcessor(
     avg_position: number | null;
   }>>`
     SELECT
-      date,
-      query,
-      page,
+      date, query, page,
       SUM(clicks)::bigint AS clicks,
       SUM(impressions)::bigint AS impressions,
       CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)::float / SUM(impressions) ELSE NULL END AS avg_ctr,
@@ -219,20 +215,14 @@ export async function runDashboardSnapshotProcessor(
         },
       },
       create: {
-        clientId,
-        date: row.date,
-        query: row.query,
-        page: row.page,
-        device: "all",
-        country: "all",
-        clicks: Number(row.clicks),
-        impressions: Number(row.impressions),
+        clientId, date: row.date, query: row.query, page: row.page,
+        device: "all", country: "all",
+        clicks: Number(row.clicks), impressions: Number(row.impressions),
         ctr: row.avg_ctr ? +row.avg_ctr.toFixed(4) : null,
         position: row.avg_position ? +row.avg_position.toFixed(1) : null,
       },
       update: {
-        clicks: Number(row.clicks),
-        impressions: Number(row.impressions),
+        clicks: Number(row.clicks), impressions: Number(row.impressions),
         ctr: row.avg_ctr ? +row.avg_ctr.toFixed(4) : null,
         position: row.avg_position ? +row.avg_position.toFixed(1) : null,
       },
@@ -240,31 +230,33 @@ export async function runDashboardSnapshotProcessor(
     querySnapshots++;
   }
 
-  // ── Classify intents for queries in the snapshots ───────────────────
+  // ── Classify intents (only queries with ≥10 impressions) ──────────────
 
-  const distinctQueries = await prisma.queryDailySnapshot.findMany({
-    where: { clientId },
-    distinct: ["query"],
-    select: { query: true },
-    take: 5000,
-  });
+  const intentQueries = await prisma.$queryRaw<Array<{ query: string }>>`
+    SELECT DISTINCT query
+    FROM "QueryDailySnapshot"
+    WHERE "clientId" = ${clientId}
+      AND impressions >= 10
+  `;
 
-  if (distinctQueries.length > 0) {
-    const intentResult = await classifyKeywordIntents(
-      distinctQueries.map((q) => q.query),
+  let intentClassified = 0;
+  if (intentQueries.length > 0) {
+    const result = await classifyKeywordIntents(
+      intentQueries.map((q) => q.query),
     );
+    intentClassified = result.classified;
     console.log(
-      `[dashboard-snapshot] ${clientId}: intents classified=${intentResult.classified}, cached=${intentResult.skipped}, cost=$${intentResult.cost.toFixed(4)}`,
+      `[dashboard-snapshot] ${clientId}: intents classified=${result.classified}, cached=${result.skipped}, cost=$${result.cost.toFixed(4)}`,
     );
   }
 
   console.log(
-    `[dashboard-snapshot] ${clientId}: ${seoSnapshots} seo + ${querySnapshots} query snapshots`,
+    `[dashboard-snapshot] ${clientId}: ${seoSnapshots} seo + ${querySnapshots} query snapshots, backfill=${backfillMonths}m, intents=${intentClassified}`,
   );
 
   await prisma.jobLog.create({
     data: { jobName: "dashboard:snapshot", clientId, status: "success", attempts: 1 },
   });
 
-  return { clientId, seoSnapshots, querySnapshots, backfillTriggered: false };
+  return { clientId, seoSnapshots, querySnapshots, backfillMonths, intentClassified };
 }

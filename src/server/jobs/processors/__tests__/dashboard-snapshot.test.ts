@@ -11,27 +11,28 @@ describe("Dashboard snapshot processor", () => {
       "utf-8",
     );
     expect(source).toContain("export async function runDashboardSnapshotProcessor");
-    expect(source).toContain("SeoDailySnapshot");
-    expect(source).toContain("QueryDailySnapshot");
+    expect(source).toContain("seoDailySnapshot");
+    expect(source).toContain("queryDailySnapshot");
   });
 
-  it("aggregates PageMetric by date with SQL", () => {
+  it("fetches site-level totals from GSC API (dimensions: date)", () => {
     const source = readFileSync(
       join(ROOT, "src/server/jobs/processors/dashboard-snapshot-processor.ts"),
       "utf-8",
     );
-    expect(source).toContain('source = \'gsc\'');
-    expect(source).toContain("SUM(clicks)");
-    expect(source).toContain("AVG(position)");
+    // Uses GSC searchanalytics.query with dimensions: ["date"] for accurate site-level totals
+    expect(source).toContain('dimensions: ["date"]');
+    expect(source).toContain("searchanalytics.query");
+    expect(source).toContain("getServiceOAuth2Client");
   });
 
-  it("triggers 16-month backfill when no data exists", () => {
+  it("backfills 16 months from GSC on first run", () => {
     const source = readFileSync(
       join(ROOT, "src/server/jobs/processors/dashboard-snapshot-processor.ts"),
       "utf-8",
     );
-    expect(source).toContain("months: 16");
-    expect(source).toContain("backfillTriggered: true");
+    expect(source).toContain("BACKFILL_MONTHS = 16");
+    expect(source).toContain("backfillMonths");
   });
 
   it("upserts snapshots with correct unique key", () => {
@@ -43,14 +44,22 @@ describe("Dashboard snapshot processor", () => {
     expect(source).toContain("clientId_date_query_page_device_country");
   });
 
-  it("includes GA4 sessions and conversions", () => {
+  it("includes GA4 sessions and conversions from PageMetric", () => {
     const source = readFileSync(
       join(ROOT, "src/server/jobs/processors/dashboard-snapshot-processor.ts"),
       "utf-8",
     );
     expect(source).toContain("sessionsOrganic");
     expect(source).toContain("conversionsOrganic");
-    expect(source).toContain('source = \'ga4\'');
+    expect(source).toContain("source = 'ga4'");
+  });
+
+  it("only classifies queries with >= 10 impressions", () => {
+    const source = readFileSync(
+      join(ROOT, "src/server/jobs/processors/dashboard-snapshot-processor.ts"),
+      "utf-8",
+    );
+    expect(source).toContain("impressions >= 10");
   });
 
   it("classifies intents after aggregation", () => {
@@ -109,6 +118,69 @@ describe("Dashboard data layer — delta calculations", () => {
     );
     // For position: negative delta = improvement
     expect(source).toContain('kpi.format === "position"');
+  });
+});
+
+describe("Dashboard data layer — URL filters", () => {
+  it("supports device, country and section filters", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/dashboard-actions.ts"),
+      "utf-8",
+    );
+    expect(source).toContain("filters.device");
+    expect(source).toContain("filters.country");
+    expect(source).toContain("filters.section");
+  });
+
+  it("UI syncs filters to searchParams", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/DashboardPanel.tsx"),
+      "utf-8",
+    );
+    expect(source).toContain("useSearchParams");
+    expect(source).toContain('params.set("device"');
+    expect(source).toContain('params.set("country"');
+    expect(source).toContain('params.set("section"');
+  });
+
+  it("UI renders device, country and section filter controls", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/DashboardPanel.tsx"),
+      "utf-8",
+    );
+    expect(source).toContain("Todo dispositivo");
+    expect(source).toContain("Todo país");
+    expect(source).toContain("/blog, /servicios...");
+  });
+});
+
+describe("Dashboard data layer — task markers", () => {
+  it("fetches completed tasks for the period", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/dashboard-actions.ts"),
+      "utf-8",
+    );
+    expect(source).toContain("taskMarkers");
+    expect(source).toContain('status: "DONE"');
+    expect(source).toContain("completedAt");
+  });
+
+  it("renders ReferenceLine markers on chart", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/DashboardPanel.tsx"),
+      "utf-8",
+    );
+    expect(source).toContain("ReferenceLine");
+    expect(source).toContain("taskMarkers");
+  });
+
+  it("custom tooltip shows task titles", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/DashboardPanel.tsx"),
+      "utf-8",
+    );
+    expect(source).toContain("tasks = data.taskMarkers.filter");
+    expect(source).toContain("CheckCircle2");
   });
 });
 
