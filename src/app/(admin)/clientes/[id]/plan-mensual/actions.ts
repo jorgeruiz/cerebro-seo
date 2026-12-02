@@ -1,6 +1,6 @@
 "use server";
 
-import { getSession } from "@/lib/auth";
+import { getSession, emailToSlug } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { planTaskQueue, decomposeQueue } from "@/server/jobs/queues";
 import { runTaskWatchdog } from "@/server/jobs/processors/task-watchdog";
@@ -70,6 +70,8 @@ export interface PlanTaskFullView {
   statusNote: string | null;
   statusChangedBy: string | null;
   statusChangedAt: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
   steps: PlanStepView[];
   runs: TaskRunView[];
 }
@@ -91,6 +93,8 @@ export interface PlanFullView {
   source: string | null;
   focus: string | null;
   summary: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
   createdAt: string | null;
   tasks: PlanTaskFullView[];
 }
@@ -179,6 +183,8 @@ export async function getPlanData(
     source: plan.source ?? null,
     focus: plan.focus ?? null,
     summary: plan.summary ?? null,
+    approvedBy: plan.approvedBy ?? null,
+    approvedAt: plan.approvedAt?.toISOString() ?? null,
     createdAt: plan.createdAt?.toISOString() ?? null,
     tasks: plan.tasks.map((t) => ({
       id: t.id,
@@ -214,6 +220,8 @@ export async function getPlanData(
       statusNote: t.statusNote ?? null,
       statusChangedBy: t.statusChangedBy ?? null,
       statusChangedAt: t.statusChangedAt?.toISOString() ?? null,
+      approvedBy: t.approvedBy ?? null,
+      approvedAt: t.approvedAt?.toISOString() ?? null,
       steps: t.steps.map((s) => ({
         id: s.id,
         order: s.order,
@@ -1762,4 +1770,104 @@ export async function actionAgentTaskStatus(
   }
 
   return { ok: true };
+}
+
+// ─── Approval actions ────────────────────────────────────────────────────────
+
+export interface ApprovalResult {
+  ok: boolean;
+  error?: string;
+  approved?: number;
+}
+
+/** Approve a single task for execution */
+export async function actionApproveTask(
+  taskId: string
+): Promise<ApprovalResult> {
+  "use server";
+  const session = await getSession();
+  if (!session?.user) return { ok: false, error: "No autenticado." };
+
+  const slug = emailToSlug(session.user.email);
+  const now = new Date();
+
+  const task = await prisma.planTask.findUnique({
+    where: { id: taskId },
+    select: { id: true, approvedAt: true },
+  });
+  if (!task) return { ok: false, error: "Tarea no encontrada." };
+  if (task.approvedAt) return { ok: true, approved: 0 }; // already approved
+
+  await prisma.planTask.update({
+    where: { id: taskId },
+    data: { approvedBy: slug, approvedAt: now },
+  });
+
+  return { ok: true, approved: 1 };
+}
+
+/** Approve all unapproved tasks in a plan + mark plan itself as approved */
+export async function actionApprovePlan(
+  planId: string
+): Promise<ApprovalResult> {
+  "use server";
+  const session = await getSession();
+  if (!session?.user) return { ok: false, error: "No autenticado." };
+
+  const slug = emailToSlug(session.user.email);
+  const now = new Date();
+
+  const plan = await prisma.monthlyPlan.findUnique({
+    where: { id: planId },
+    select: { id: true },
+  });
+  if (!plan) return { ok: false, error: "Plan no encontrado." };
+
+  const { count } = await prisma.planTask.updateMany({
+    where: { planId, approvedAt: null },
+    data: { approvedBy: slug, approvedAt: now },
+  });
+
+  await prisma.monthlyPlan.update({
+    where: { id: planId },
+    data: { approvedBy: slug, approvedAt: now },
+  });
+
+  return { ok: true, approved: count };
+}
+
+/** Batch-approve multiple plans (and all their tasks) */
+export async function actionApproveBatch(
+  planIds: string[]
+): Promise<ApprovalResult> {
+  "use server";
+  const session = await getSession();
+  if (!session?.user) return { ok: false, error: "No autenticado." };
+
+  if (planIds.length === 0) return { ok: false, error: "No se seleccionaron planes." };
+  if (planIds.length > 50) return { ok: false, error: "Máximo 50 planes por lote." };
+
+  const slug = emailToSlug(session.user.email);
+  const now = new Date();
+
+  // Verify all plans exist
+  const plans = await prisma.monthlyPlan.findMany({
+    where: { id: { in: planIds } },
+    select: { id: true },
+  });
+  if (plans.length !== planIds.length) {
+    return { ok: false, error: `Solo ${plans.length} de ${planIds.length} planes encontrados.` };
+  }
+
+  const { count } = await prisma.planTask.updateMany({
+    where: { planId: { in: planIds }, approvedAt: null },
+    data: { approvedBy: slug, approvedAt: now },
+  });
+
+  await prisma.monthlyPlan.updateMany({
+    where: { id: { in: planIds }, approvedAt: null },
+    data: { approvedBy: slug, approvedAt: now },
+  });
+
+  return { ok: true, approved: count };
 }

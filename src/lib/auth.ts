@@ -108,3 +108,13 @@ export const authOptions: NextAuthOptions = {
 };
 
 export const getSession = () => getServerSession(authOptions);
+
+/**
+ * Derives a human-readable slug from a user email.
+ * "jorge@clicksociety.com.mx" → "jorge"
+ * "felix.garcia@gmail.com" → "felix.garcia"
+ */
+export function emailToSlug(email: string | null | undefined): string {
+  if (!email) return "unknown";
+  return email.split("@")[0].toLowerCase();
+}

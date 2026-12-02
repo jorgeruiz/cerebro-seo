@@ -865,6 +865,8 @@ model MonthlyPlan {
   notionBitacoraIds String[]  @default([]) // Notion page IDs of bitácora entries
   notionEstrategiaId String?      // Notion page ID of estrategia mensual
   notionUploadedAt  DateTime?     // When "Cargar a Notion" succeeded
+  approvedBy    String?           // slug del usuario que aprobó (jorge, felix)
+  approvedAt    DateTime?         // cuándo se aprobó para ejecución
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
@@ -935,6 +937,8 @@ model PlanTask {
   statusNote         String?        @db.Text  // nota al cambiar estado (blocked/skipped reason)
   statusChangedBy    String?        // quién cambió el estado
   statusChangedAt    DateTime?      // cuándo cambió el estado
+  approvedBy         String?        // slug del usuario que aprobó (jorge, felix)
+  approvedAt         DateTime?      // cuándo se aprobó para ejecución
   completedById      String?
   completedAt        DateTime?
   createdAt          DateTime       @default(now())

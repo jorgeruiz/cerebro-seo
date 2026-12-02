@@ -7,6 +7,7 @@ import {
   Play, CheckCircle2, XCircle,
   Clock, Ban, RotateCcw, RefreshCw, Terminal,
   ExternalLink, GitMerge, Send, DollarSign, Eye, Archive, WrapText, AlertTriangle,
+  ShieldCheck,
 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -31,6 +32,8 @@ import {
   actionRedoOutdatedTasks,
   actionReclassifyTask,
   actionSetManualTask,
+  actionApproveTask,
+  actionApprovePlan,
   type PlanFullView,
   type PreflightCheck,
   type PlanTaskFullView,
@@ -1392,6 +1395,7 @@ function TaskCard({
   onRetry,
   onRedo,
   onCompleteStep,
+  onApproveTask,
   isActing,
 }: {
   task: PlanTaskFullView;
@@ -1402,6 +1406,7 @@ function TaskCard({
   onRetry: (taskId: string) => void;
   onRedo: (taskId: string) => void;
   onCompleteStep: (stepId: string) => void;
+  onApproveTask: (taskId: string) => void;
   isActing: boolean;
 }) {
   const [open, setOpen] = useState(
@@ -1462,6 +1467,12 @@ function TaskCard({
             {task.actionType && (
               <span className="font-mono text-[0.6rem] text-primary border border-primary/30 rounded px-1.5 py-0.5">
                 {task.actionType}
+              </span>
+            )}
+            {task.approvedBy && (
+              <span className="font-mono text-[0.6rem] text-emerald-600 bg-emerald-500/10 border border-emerald-500/30 rounded px-1.5 py-0.5 flex items-center gap-0.5">
+                <ShieldCheck className="h-2.5 w-2.5" />
+                {task.approvedBy}
               </span>
             )}
           </div>
@@ -1701,6 +1712,16 @@ function TaskCard({
                 </button>
               )}
 
+              {!task.approvedBy && task.status !== "DONE" && task.status !== "VOIDED" && (
+                <button
+                  onClick={() => onApproveTask(task.id)}
+                  disabled={isActing}
+                  className={cn(buttonVariants({ variant: "outline-mono", size: "sm" }), "gap-1.5 text-emerald-600")}
+                >
+                  <ShieldCheck className="h-3 w-3" /> Aprobar
+                </button>
+              )}
+
               {task.status !== "PLANNING" && (
                 <button
                   onClick={() => onVoid(task.id)}
@@ -1739,6 +1760,7 @@ function TaskGroup({
   onRetry,
   onRedo,
   onCompleteStep,
+  onApproveTask,
   isActing,
 }: {
   mode: string;
@@ -1750,6 +1772,7 @@ function TaskGroup({
   onRetry: (taskId: string) => void;
   onRedo: (taskId: string) => void;
   onCompleteStep: (stepId: string) => void;
+  onApproveTask: (taskId: string) => void;
   isActing: boolean;
 }) {
   const badge = MODE_BADGE[mode] ?? MODE_BADGE.HUMAN;
@@ -1777,6 +1800,7 @@ function TaskGroup({
             onRetry={onRetry}
             onRedo={onRedo}
             onCompleteStep={onCompleteStep}
+            onApproveTask={onApproveTask}
             isActing={isActing}
           />
         ))}
@@ -2198,6 +2222,18 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
     handleAction(() => actionRunWatchdog(plan.id));
   }
 
+  function handleApproveTask(taskId: string) {
+    handleAction(() => actionApproveTask(taskId));
+  }
+
+  function handleApprovePlan() {
+    if (!plan) return;
+    const unapproved = plan.tasks.filter((t) => !t.approvedBy && t.status !== "DONE" && t.status !== "VOIDED").length;
+    if (unapproved === 0) return;
+    if (!confirm(`¿Aprobar ${unapproved} tarea${unapproved > 1 ? "s" : ""} para ejecución?`)) return;
+    handleAction(() => actionApprovePlan(plan.id));
+  }
+
   function handleSubmitReview() {
     if (!plan) return;
     handleAction(() => actionSubmitForReview(plan.id));
@@ -2251,6 +2287,17 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
                 <span className="font-mono text-[0.6rem] text-ds-blue">En vivo</span>
               </>
             )}
+            {plan && !plan.approvedBy && !["PUBLISHED", "ARCHIVED"].includes(plan.status) &&
+              plan.tasks.some((t) => !t.approvedBy && t.status !== "DONE" && t.status !== "VOIDED") && (
+              <button
+                onClick={handleApprovePlan}
+                disabled={isActing}
+                className={cn(buttonVariants({ variant: "default", size: "sm" }), "gap-1.5 bg-emerald-600 hover:bg-emerald-700")}
+                title="Aprobar todas las tareas para ejecución"
+              >
+                <ShieldCheck className="h-3 w-3" /> Aprobar todo
+              </button>
+            )}
             {plan && !["PUBLISHED", "ARCHIVED"].includes(plan.status) && (
               <button
                 onClick={handleArchive}
@@ -2303,6 +2350,13 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
                 <span>{plan.tasks.filter((t) => t.status === "DONE").length} completadas</span>
                 <span>{plan.tasks.filter((t) => t.status === "FAILED").length} fallidas</span>
                 <span>{plan.tasks.filter((t) => t.status === "VOIDED").length} anuladas</span>
+                {plan.approvedBy ? (
+                  <span className="flex items-center gap-0.5 text-emerald-600">
+                    <ShieldCheck className="h-2.5 w-2.5" /> Aprobado por {plan.approvedBy}
+                  </span>
+                ) : (
+                  <span>{plan.tasks.filter((t) => !!t.approvedBy).length} aprobadas</span>
+                )}
                 {plan.totalCostUsd > 0 && (
                   <span className="flex items-center gap-0.5">
                     <DollarSign className="h-2.5 w-2.5" />
@@ -2350,6 +2404,7 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
                   onRetry={handleRetry}
                   onRedo={handleRedo}
                   onCompleteStep={handleCompleteStep}
+                  onApproveTask={handleApproveTask}
                   isActing={isActing}
                 />
               ))}

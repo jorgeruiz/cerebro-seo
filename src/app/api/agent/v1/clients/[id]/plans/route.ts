@@ -131,6 +131,8 @@ async function handleGet(
       source: true,
       focus: true,
       summary: true,
+      approvedBy: true,
+      approvedAt: true,
       completedAt: true,
       createdAt: true,
       _count: { select: { tasks: true } },
@@ -163,6 +165,8 @@ async function handleGet(
       summary: p.summary,
       actionCount: total,
       progress: total > 0 ? Math.round((closed / total) * 100) : 0,
+      approvedBy: p.approvedBy ?? null,
+      approvedAt: p.approvedAt?.toISOString() ?? null,
       completedAt: p.completedAt?.toISOString() ?? null,
       createdAt: p.createdAt.toISOString(),
     };
