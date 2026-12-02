@@ -19,14 +19,19 @@ const ESTADO_MAP: Record<string, ClientStatus> = {
   "En Pausa": ClientStatus.PAUSED,
 };
 
-/** Derive SitePlatform from Notion's framework field (source of truth). */
-function frameworkToPlatform(framework: string | null, githubRepo?: string | null): SitePlatform {
+/**
+ * Derive SitePlatform from Notion's framework field + repo presence.
+ * Returns null if we can't determine (framework empty + no repo) → don't overwrite existing.
+ */
+function frameworkToPlatform(framework: string | null, githubRepo?: string | null): SitePlatform | null {
   if (framework === "nextjs") return SitePlatform.NEXTJS;
   if (framework === "wordpress") {
-    // WordPress en Notion pero con repo GitHub → probablemente migración
     return githubRepo ? SitePlatform.MIGRACION : SitePlatform.WORDPRESS;
   }
-  return SitePlatform.OTRO;
+  // framework vacío pero con repo GitHub → asume Next.js
+  if (!framework && githubRepo) return SitePlatform.NEXTJS;
+  // framework vacío sin repo → no podemos determinar, retorna null para no degradar
+  return null;
 }
 
 const worker = new Worker(
@@ -78,7 +83,7 @@ const worker = new Worker(
                 gscProperty: nc.gscProperty ?? null,
                 ga4Property: nc.ga4PropertyId ?? null,
                 framework: nc.framework,
-                platform: frameworkToPlatform(nc.framework),
+                platform: frameworkToPlatform(nc.framework) ?? SitePlatform.OTRO,
                 platformDetectedAt: new Date(),
               },
             },
@@ -103,12 +108,12 @@ const worker = new Worker(
           const siteData: Record<string, unknown> = {};
           if (nc.framework) {
             siteData.framework = nc.framework;
-            // Derive platform from Notion's framework (source of truth)
-            const newPlatform = frameworkToPlatform(nc.framework, site.githubRepo);
-            if (site.platform !== newPlatform) {
-              siteData.platform = newPlatform;
-              siteData.platformDetectedAt = new Date();
-            }
+          }
+          // Always try to derive platform (framework + githubRepo)
+          const newPlatform = frameworkToPlatform(nc.framework, site.githubRepo);
+          if (newPlatform && site.platform !== newPlatform) {
+            siteData.platform = newPlatform;
+            siteData.platformDetectedAt = new Date();
           }
           if (nc.siteUrl && nc.siteUrl !== "https://" && site.url !== nc.siteUrl) {
             siteData.url = nc.siteUrl;
