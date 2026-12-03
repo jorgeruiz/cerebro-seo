@@ -15,7 +15,14 @@ import { prisma } from "@/lib/db";
  * - Stale alerts (>2 days without running)
  */
 
-const STALE_THRESHOLD_MS = 2 * 24 * 60 * 60 * 1000; // 2 days
+/** Per-job stale thresholds based on expected frequency */
+const STALE_MS: Record<string, number> = {
+  daily: 2 * 24 * 60 * 60 * 1000,     // 2 days
+  weekly: 9 * 24 * 60 * 60 * 1000,     // 9 days
+  biweekly: 18 * 24 * 60 * 60 * 1000,  // 18 days
+  "6h": 24 * 60 * 60 * 1000,           // 1 day
+};
+const DEFAULT_STALE_MS = 2 * 24 * 60 * 60 * 1000;
 
 /** Job types we monitor and what queue they belong to */
 const MONITORED_JOBS = [
@@ -28,6 +35,7 @@ const MONITORED_JOBS = [
   { name: "pagespeed:collect", queue: "data-collection", label: "PageSpeed CWV", expectedFrequency: "weekly" },
   { name: "insights:generate", queue: "ai-analysis", label: "Insights", expectedFrequency: "daily" },
   { name: "sync:cerebro", queue: "sync", label: "Cerebro Sync", expectedFrequency: "6h" },
+  { name: "dashboard:snapshot", queue: "data-collection", label: "Dashboard Snapshots", expectedFrequency: "daily" },
 ] as const;
 
 function getQueue(queueName: string) {
@@ -113,7 +121,8 @@ async function handler(_req: NextRequest) {
       }
     } catch { /* non-fatal */ }
 
-    const isStale = !lastSuccess || (now - lastSuccess.getTime() > STALE_THRESHOLD_MS);
+    const staleThreshold = STALE_MS[jobDef.expectedFrequency] ?? DEFAULT_STALE_MS;
+    const isStale = !lastSuccess || (now - lastSuccess.getTime() > staleThreshold);
 
     jobStatuses.push({
       name: jobDef.name,

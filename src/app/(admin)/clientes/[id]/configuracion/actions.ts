@@ -256,3 +256,21 @@ export async function actionUpdateGa4Property(
   revalidatePath(`/clientes/${clientId}`);
   return { ok: true };
 }
+
+// ─── AI Overview toggle ──────────────────────────────────────────────────────
+
+export async function actionToggleAiOverview(
+  clientId: string,
+  enabled: boolean,
+): Promise<{ ok?: true; error?: string }> {
+  const session = await getSession();
+  if (!session?.user) return { error: "No autenticado" };
+
+  await prisma.client.update({
+    where: { id: clientId },
+    data: { aiOverviewEnabled: enabled },
+  });
+
+  revalidatePath(`/clientes/${clientId}/configuracion`);
+  return { ok: true };
+}
