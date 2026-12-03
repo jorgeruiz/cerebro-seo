@@ -25,6 +25,7 @@ import { runCompetitorJob } from "./competitor-worker";
 import { runAiSearchJob } from "./ai-search-worker";
 import { runAuditQuickJob } from "./audit-quick-worker";
 import { runAuditCompleteJob } from "./audit-complete-worker";
+import { runDashboardSnapshotProcessor } from "../processors/dashboard-snapshot-processor";
 
 export const dataCollectionWorker = createWorker(
   "data-collection",
@@ -90,6 +91,12 @@ export const dataCollectionWorker = createWorker(
       // ── Package Detection ─────────────────────────────────────────
       case "packages:detect": {
         return await runPackageDetectProcessor();
+      }
+
+      // ── Dashboard Snapshots ─────────────────────────────────────────
+      case "dashboard:snapshot": {
+        if (!clientId) throw new Error("clientId required for dashboard snapshot");
+        return await runDashboardSnapshotProcessor({ clientId });
       }
 
       default:
