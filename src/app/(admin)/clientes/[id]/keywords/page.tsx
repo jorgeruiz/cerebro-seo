@@ -50,6 +50,7 @@ export interface KeywordRow {
   rankingUrl: string | null;
   urlMatch: boolean | null; // null = no targetUrl, true = match, false = mismatch
   cannibalization: string[]; // distinct URLs that ranked for this keyword in 14-day window
+  lastFetchStatus: string | null; // "OK" | "NOT_IN_TOP_N" | "FAILED" | null
   delta7d: number | null;
   delta30d: number | null;
   lastTracked: Date | null;
@@ -73,7 +74,9 @@ function buildKeywordRows(
   keywords: NonNullable<Awaited<ReturnType<typeof getKeywordsData>>>["keywords"]
 ): KeywordRow[] {
   return keywords.map((kw) => {
-    const sorted = [...kw.rankings].sort((a, b) => +b.date - +a.date);
+    // Exclude superseded rankings from all calculations
+    const nonSuperseded = kw.rankings.filter((r) => !r.superseded);
+    const sorted = [...nonSuperseded].sort((a, b) => +b.date - +a.date);
     const latest = sorted[0] ?? null;
 
     // Delta 7d: posición hoy vs posición hace 7 días
@@ -129,6 +132,7 @@ function buildKeywordRows(
       rankingUrl: latest?.rankingUrl ?? null,
       urlMatch,
       cannibalization,
+      lastFetchStatus: latest?.fetchStatus ?? null,
       delta7d,
       delta30d,
       lastTracked: latest?.date ?? null,

@@ -339,6 +339,19 @@ export async function runRankTrackingProcessor(
       },
     });
 
+    // Mark previous FAILED rows for same keyword+day as superseded
+    if (fetchStatus === "OK" || fetchStatus === "NOT_IN_TOP_N") {
+      await prisma.keywordRanking.updateMany({
+        where: {
+          keywordId: kw.id,
+          date: { gte: today, lt: tomorrow },
+          fetchStatus: "FAILED",
+          superseded: false,
+        },
+        data: { superseded: true },
+      });
+    }
+
     // Only generate insights for valid measurements
     if (fetchStatus === "OK" || fetchStatus === "NOT_IN_TOP_N") {
       const generated = await maybeCreateRankingInsight({

@@ -29,6 +29,32 @@ export async function actionTriggerRankTracking(
   return { ok: true };
 }
 
+/** Re-run a single FAILED keyword */
+export async function actionRerunKeyword(
+  keywordId: string,
+): Promise<{ ok?: true; error?: string }> {
+  const session = await getSession();
+  if (session?.user?.role !== UserRole.ADMIN) {
+    return { error: "Solo ADMIN puede relanzar keywords" };
+  }
+
+  const keyword = await prisma.keyword.findUnique({
+    where: { id: keywordId },
+    select: { id: true, clientId: true, isPriority: true },
+  });
+  if (!keyword) return { error: "Keyword no encontrada." };
+
+  const queue = new Queue("data-collection", { connection: redisBullMQ });
+  await queue.add(
+    `tracking:rankings-${keyword.isPriority ? "priority" : "bulk"}`,
+    { clientId: keyword.clientId, mode: keyword.isPriority ? "priority" : "bulk", keywordIds: [keywordId] },
+    { jobId: `rerun-${keywordId}-${Date.now()}` },
+  );
+  await queue.close();
+
+  return { ok: true };
+}
+
 // ─── URL objetivo ────────────────────────────────────────────────────────────
 
 interface TargetUrlResult {

@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { ChevronUp, ChevronDown, Star, TrendingUp, TrendingDown, Minus, ExternalLink, Download, AlertTriangle, Check, X, Pencil, Loader2 } from "lucide-react";
+import { ChevronUp, ChevronDown, Star, TrendingUp, TrendingDown, Minus, ExternalLink, Download, AlertTriangle, Check, X, Pencil, Loader2, RotateCcw } from "lucide-react";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { AddToPlanButton } from "../AddToPlanButton";
-import { actionSetTargetUrl } from "./actions";
+import { actionSetTargetUrl, actionRerunKeyword } from "./actions";
 import type { KeywordRow } from "./page";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -169,7 +169,37 @@ type SortField = "term" | "currentPosition" | "delta7d" | "delta30d" | "lastTrac
 type SortDir = "asc" | "desc";
 type FilterType = "all" | "priority" | "bulk";
 type FilterRange = "all" | "top3" | "top10" | "top30" | "out";
-type FilterUrl = "all" | "mismatch" | "noTarget" | "cannibalized";
+type FilterUrl = "all" | "mismatch" | "noTarget" | "cannibalized" | "failed";
+
+// ─── Rerun button for FAILED keywords ────────────────────────────────────────
+
+function RerunButton({ keywordId }: { keywordId: string }) {
+  const [isPending, startTransition] = useTransition();
+  const [done, setDone] = useState(false);
+
+  if (done) return (
+    <span className="text-[9px] text-emerald-600 bg-emerald-500/10 border border-emerald-500/30 rounded px-1 py-0.5">
+      Encolada
+    </span>
+  );
+
+  return (
+    <button
+      onClick={() => {
+        startTransition(async () => {
+          const result = await actionRerunKeyword(keywordId);
+          if (result.ok) setDone(true);
+        });
+      }}
+      disabled={isPending}
+      className="text-[9px] text-destructive bg-destructive/10 border border-destructive/30 rounded px-1 py-0.5 flex items-center gap-0.5 hover:bg-destructive/20 transition-colors"
+      title="Relanzar consulta FAILED"
+    >
+      {isPending ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <RotateCcw className="h-2.5 w-2.5" />}
+      FAILED
+    </button>
+  );
+}
 
 interface Props { rows: KeywordRow[]; clientId: string; clientDomain?: string | null }
 
@@ -204,6 +234,7 @@ export function KeywordsTable({ rows: initialRows, clientId }: Props) {
   if (filterUrl === "mismatch") filtered = filtered.filter((r) => r.urlMatch === false);
   if (filterUrl === "noTarget") filtered = filtered.filter((r) => !r.targetUrl);
   if (filterUrl === "cannibalized") filtered = filtered.filter((r) => r.cannibalization.length >= 2);
+  if (filterUrl === "failed") filtered = filtered.filter((r) => r.lastFetchStatus === "FAILED");
 
   const sorted = [...filtered].sort((a, b) => {
     let av: number | string | null, bv: number | string | null;
@@ -226,6 +257,7 @@ export function KeywordsTable({ rows: initialRows, clientId }: Props) {
   const mismatchCount = rows.filter((r) => r.urlMatch === false).length;
   const noTargetCount = rows.filter((r) => !r.targetUrl).length;
   const cannibalizedCount = rows.filter((r) => r.cannibalization.length >= 2).length;
+  const failedCount = rows.filter((r) => r.lastFetchStatus === "FAILED").length;
 
   function SortIcon({ field }: { field: SortField }) {
     if (sortField !== field) return <ChevronUp className="h-3 w-3 text-muted-foreground/30" />;
@@ -306,6 +338,11 @@ export function KeywordsTable({ rows: initialRows, clientId }: Props) {
               <span className="flex items-center gap-1"><AlertTriangle className="h-3 w-3 text-amber-500" />Canibalización ({cannibalizedCount})</span>
             </button>
           )}
+          {failedCount > 0 && (
+            <button className={filterBtnClass(filterUrl === "failed")} onClick={() => { setFilterUrl("failed"); setPage(0); }}>
+              <span className="flex items-center gap-1 text-destructive">FAILED ({failedCount})</span>
+            </button>
+          )}
         </div>
         <div className="ml-auto flex items-center gap-3">
           <span className="text-xs text-muted-foreground font-mono">{sorted.length} keywords</span>
@@ -377,6 +414,9 @@ export function KeywordsTable({ rows: initialRows, clientId }: Props) {
                         <AlertTriangle className="h-2.5 w-2.5" />
                         {row.cannibalization.length} URLs
                       </span>
+                    )}
+                    {row.lastFetchStatus === "FAILED" && (
+                      <RerunButton keywordId={row.id} />
                     )}
                   </div>
                 </TableCell>

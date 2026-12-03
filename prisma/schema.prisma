@@ -256,6 +256,7 @@ model KeywordRanking {
   locationCode Int?     // DataForSEO location code (e.g. 2484 = Mexico)
   checkedAt    DateTime? // When the SERP was actually checked
   urlMatch     Boolean?  // null = no targetUrl set, true = rankingUrl matches targetUrl, false = mismatch
+  superseded   Boolean   @default(false) // true = FAILED row replaced by a successful retry same day
 
   @@index([keywordId, date])
   @@index([keywordId, fetchStatus])
