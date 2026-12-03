@@ -149,3 +149,101 @@ export async function actionBatchSetTargetUrl(
 
   return { ok: true, updated: updates.length };
 }
+
+// ─── Duplicates ──────────────────────────────────────────────────────────────
+
+import {
+  findDuplicateKeywords,
+  findDuplicateRuns,
+  mergeKeyword,
+  deleteDuplicateRuns,
+  type DuplicateKeywordGroup,
+  type DuplicateRunGroup,
+} from "@/lib/keyword-dedup";
+
+export type { DuplicateKeywordGroup, DuplicateRunGroup };
+
+/** Get duplicate keywords and duplicate runs for a client */
+export async function actionGetDuplicates(
+  clientId: string,
+): Promise<{
+  keywords: DuplicateKeywordGroup[];
+  runs: DuplicateRunGroup[];
+}> {
+  const session = await getSession();
+  if (!session?.user) return { keywords: [], runs: [] };
+
+  const since = new Date(Date.now() - 30 * 86400000); // last 30 days
+  const [keywords, runs] = await Promise.all([
+    findDuplicateKeywords(clientId),
+    findDuplicateRuns(clientId, since),
+  ]);
+
+  return { keywords, runs };
+}
+
+/** Merge a duplicate keyword into the survivor */
+export async function actionMergeKeyword(
+  survivorId: string,
+  dupeId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const session = await getSession();
+  if (!session?.user) return { ok: false, error: "No autenticado." };
+
+  // Verify both exist and belong to same client
+  const [survivor, dupe] = await Promise.all([
+    prisma.keyword.findUnique({ where: { id: survivorId }, select: { clientId: true } }),
+    prisma.keyword.findUnique({ where: { id: dupeId }, select: { clientId: true, deletedAt: true } }),
+  ]);
+  if (!survivor || !dupe) return { ok: false, error: "Keyword no encontrada." };
+  if (survivor.clientId !== dupe.clientId) return { ok: false, error: "Las keywords no son del mismo cliente." };
+  if (dupe.deletedAt) return { ok: false, error: "La keyword duplicada ya fue eliminada." };
+  if (survivorId === dupeId) return { ok: false, error: "No se puede fusionar una keyword consigo misma." };
+
+  await mergeKeyword(survivorId, dupeId);
+  return { ok: true };
+}
+
+/** Auto-merge all recommended duplicate keywords for a client */
+export async function actionAutoMergeAllKeywords(
+  clientId: string,
+): Promise<{ ok: boolean; merged: number; error?: string }> {
+  const session = await getSession();
+  if (!session?.user) return { ok: false, merged: 0, error: "No autenticado." };
+
+  const groups = await findDuplicateKeywords(clientId);
+  let merged = 0;
+
+  for (const group of groups) {
+    const survivor = group.keywords.find((k) => k.keepRecommended);
+    if (!survivor) continue;
+    for (const kw of group.keywords) {
+      if (kw.id === survivor.id) continue;
+      await mergeKeyword(survivor.id, kw.id);
+      merged++;
+    }
+  }
+
+  return { ok: true, merged };
+}
+
+/** Clean duplicate runs: keep best, delete rest, for all dupes in last 30 days */
+export async function actionCleanDuplicateRuns(
+  clientId: string,
+): Promise<{ ok: boolean; deleted: number; error?: string }> {
+  const session = await getSession();
+  if (!session?.user) return { ok: false, deleted: 0, error: "No autenticado." };
+
+  const since = new Date(Date.now() - 30 * 86400000);
+  const groups = await findDuplicateRuns(clientId, since);
+  let deleted = 0;
+
+  for (const group of groups) {
+    const keepId = group.rankings.find((r) => r.keepRecommended)?.id;
+    if (!keepId) continue;
+    const toDelete = group.rankings.filter((r) => r.id !== keepId).map((r) => r.id);
+    deleted += await deleteDuplicateRuns(keepId, toDelete);
+  }
+
+  return { ok: true, deleted };
+}

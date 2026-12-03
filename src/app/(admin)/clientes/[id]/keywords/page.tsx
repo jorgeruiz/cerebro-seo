@@ -11,6 +11,7 @@ import { SectionHeader } from "@/components/ui-darkui";
 import { KeywordsTable } from "./KeywordsTable";
 import { KeywordEvolutionChart } from "./KeywordEvolutionChart";
 import { TriggerTrackingButton } from "./TriggerTrackingButton";
+import { DuplicatesPanel } from "./DuplicatesPanel";
 
 // ─── Data fetching ────────────────────────────────────────────────────────────
 
@@ -282,6 +283,14 @@ export default async function KeywordsPage({ params }: { params: { id: string } 
                 <span>Sin datos de tracking aún — el primer ciclo corre automáticamente según el schedule</span>
               )}
             </div>
+
+            {/* Duplicados */}
+            {isAdmin && (
+              <section>
+                <SectionHeader>Duplicados</SectionHeader>
+                <DuplicatesPanel clientId={client.id} />
+              </section>
+            )}
 
             {/* Tabla de keywords */}
             <section>

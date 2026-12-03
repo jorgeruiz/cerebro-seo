@@ -116,5 +116,34 @@ async function handleGet(
   });
 }
 
+// ─── DELETE /api/agent/v1/keywords/{id} ──────────────────────────────────────
+// Soft-delete a keyword.
+
+async function handleDelete(
+  _req: NextRequest,
+  { params }: { params: Record<string, string> }
+) {
+  const keywordId = params.id;
+
+  const keyword = await prisma.keyword.findUnique({
+    where: { id: keywordId },
+    select: { id: true, deletedAt: true },
+  });
+  if (!keyword) {
+    return NextResponse.json({ error: "Keyword not found" }, { status: 404 });
+  }
+  if (keyword.deletedAt) {
+    return NextResponse.json({ error: "Keyword already deleted" }, { status: 409 });
+  }
+
+  await prisma.keyword.update({
+    where: { id: keywordId },
+    data: { deletedAt: new Date() },
+  });
+
+  return NextResponse.json({ id: keywordId, deleted: true });
+}
+
 export const GET = withAgentAuth(handleGet);
 export const PATCH = withAgentAuth(handlePatch);
+export const DELETE = withAgentAuth(handleDelete);

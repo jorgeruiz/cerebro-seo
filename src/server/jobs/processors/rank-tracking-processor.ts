@@ -10,6 +10,7 @@
  */
 
 import { prisma } from "@/lib/db";
+import { redis } from "@/lib/redis";
 import { resolveSite } from "@/server/sites/resolve-site";
 import { dataForSeoProvider } from "@/server/providers/dataforseo";
 import type { KeywordQuery } from "@/server/providers/seo-data";
@@ -152,6 +153,26 @@ export async function runRankTrackingProcessor(
   const start = Date.now();
   const { clientId } = data;
   const mode: TrackingMode = (data.mode as TrackingMode) ?? "priority";
+
+  // ── Redis dedup lock: prevent double-firing from scheduler ────────────────
+  const lockKey = `rank-tracking:lock:${clientId}:${mode}:${todayUtc().toISOString().slice(0, 10)}`;
+  try {
+    const acquired = await redis.set(lockKey, "1", "EX", 900, "NX"); // 15-minute lock
+    if (!acquired) {
+      console.log(`[rank-tracking] client=${clientId} mode=${mode} → lock exists, skipping (double-fire prevention)`);
+      return {
+        clientId,
+        mode,
+        keywordsTracked: 0,
+        keywordsSkipped: 0,
+        insightsGenerated: 0,
+        totalCost: 0,
+        durationMs: Date.now() - start,
+      };
+    }
+  } catch {
+    // Redis down → proceed (fail open)
+  }
 
   // ── Cargar cliente + site + keywords ────────────────────────────────────────
 
