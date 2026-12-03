@@ -106,6 +106,7 @@ model Client {
   claimChecks            ClaimCheck[]
   agentConversations     AgentConversation[]
   brandTerms             String[]  @default([])  // términos de marca para filtro marca/sin marca
+  aiOverviewEnabled      Boolean   @default(false) // activar captura de AI Overviews de Google en SERP
   seoDailySnapshots      SeoDailySnapshot[]
   queryDailySnapshots    QueryDailySnapshot[]
 }
@@ -256,7 +257,10 @@ model KeywordRanking {
   locationCode Int?     // DataForSEO location code (e.g. 2484 = Mexico)
   checkedAt    DateTime? // When the SERP was actually checked
   urlMatch     Boolean?  // null = no targetUrl set, true = rankingUrl matches targetUrl, false = mismatch
-  superseded   Boolean   @default(false) // true = FAILED row replaced by a successful retry same day
+  superseded       Boolean   @default(false) // true = FAILED row replaced by a successful retry same day
+  hasAiOverview    Boolean?  // null = not checked, true = AI Overview present, false = no AI Overview
+  aiOverviewAsync  Boolean?  // true if AI Overview was loaded asynchronously
+  aiOverviewCited  Json?     // { cited: boolean, urls: [{ url, position }] } — client domain in AI Overview refs
 
   @@index([keywordId, date])
   @@index([keywordId, fetchStatus])
@@ -654,12 +658,16 @@ model AeoResearch {
 
 model ResearchReport {
   id            String   @id @default(cuid())
-  clientId      String
-  client        Client   @relation(fields: [clientId], references: [id])
-  siteId        String
-  site          Site     @relation(fields: [siteId], references: [id])
+  clientId      String?
+  client        Client?  @relation(fields: [clientId], references: [id])
+  siteId        String?
+  site          Site?    @relation(fields: [siteId], references: [id])
   domain        String
-  data          Json                // ResearchData (opportunities, competitors, pages, suggestions)
+  type          String   @default("keywords")  // "keywords" | "domain"
+  seeds         String[] @default([])          // keyword seeds used
+  country       String   @default("MX")
+  language      String   @default("es")
+  data          Json                // ResearchData (ideas, questions, aeo, overview)
   model         String?             // Claude model for suggestions (null if no suggestions)
   inputTokens   Int      @default(0)
   outputTokens  Int      @default(0)
@@ -670,6 +678,7 @@ model ResearchReport {
 
   @@index([clientId, createdAt])
   @@index([siteId, createdAt])
+  @@index([createdAt])
 }
 
 model ClientUser {

@@ -11,6 +11,7 @@ import { GscConnectSection } from "../GscConnectSection";
 import { Ga4ConnectSection } from "../Ga4ConnectSection";
 import { PlanConfigEditor } from "./PlanConfigEditor";
 import { VerifiedServicesEditor } from "./VerifiedServicesEditor";
+import { AiOverviewToggle } from "./AiOverviewToggle";
 import { resolveConfig } from "@/lib/plan/plan-composer";
 
 export default async function ConfiguracionPage({ params }: { params: { id: string } }) {
@@ -150,6 +151,16 @@ export default async function ConfiguracionPage({ params }: { params: { id: stri
             clientId={client.id}
             verified={client.verifiedServices}
             excluded={client.excludedServices}
+          />
+        </section>
+
+        {/* AI Overviews de Google */}
+        <section>
+          <SectionHeader>AI Overviews de Google</SectionHeader>
+          <AiOverviewToggle
+            clientId={client.id}
+            enabled={client.aiOverviewEnabled}
+            keywordCount={client.keywords.filter((k) => k.isPriority).length}
           />
         </section>
 

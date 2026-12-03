@@ -10,6 +10,7 @@
  */
 
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { redis } from "@/lib/redis";
 import { resolveSite } from "@/server/sites/resolve-site";
 import { dataForSeoProvider } from "@/server/providers/dataforseo";
@@ -178,7 +179,7 @@ export async function runRankTrackingProcessor(
 
   const client = await prisma.client.findUnique({
     where: { id: clientId },
-    select: { id: true, domain: true },
+    select: { id: true, domain: true, aiOverviewEnabled: true },
   });
   if (!client) throw new Error(`Client not found: ${clientId}`);
 
@@ -263,7 +264,9 @@ export async function runRankTrackingProcessor(
     language: kw.language,
   }));
 
-  const rankingResults: BulkRankingResult[] = await dataForSeoProvider.bulkGetRankings(queries, 30);
+  const rankingResults: BulkRankingResult[] = await dataForSeoProvider.bulkGetRankings(
+    queries, 30, client.aiOverviewEnabled ? { loadAsyncAiOverview: true } : undefined,
+  );
 
   // Estimar costo: ~$0.00195/query con depth:30 Standard Queue
   const estimatedCost = toTrack.length * 0.00195;
@@ -336,6 +339,11 @@ export async function runRankTrackingProcessor(
         locationCode: locationCode(kw.country),
         checkedAt: result.checkedAt,
         urlMatch,
+        hasAiOverview: result.aiOverview?.hasAiOverview ?? null,
+        aiOverviewAsync: result.aiOverview?.aiOverviewAsync ?? null,
+        aiOverviewCited: result.aiOverview
+          ? ({ cited: result.aiOverview.cited, urls: result.aiOverview.citations } as unknown as Prisma.InputJsonValue)
+          : undefined,
       },
     });
 

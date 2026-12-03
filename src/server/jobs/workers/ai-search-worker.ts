@@ -119,6 +119,29 @@ export async function runAiSearchJob(clientId: string): Promise<void> {
       }
     }
 
+    // 4b. DataForSEO AI Overview check (GEO — complementa Claude)
+    try {
+      const { dataForSeoProvider } = await import("@/server/providers/dataforseo");
+      for (const { term } of keywords) {
+        const query = buildQuery(term);
+        const result = await dataForSeoProvider.getLlmMentions(query, client.name, { llmSource: "ai_overview" }, clientId);
+        await prisma.aiSearchVisibility.create({
+          data: {
+            clientId,
+            date: today,
+            llmSource: "ai_overview",
+            query,
+            mentioned: result.mentioned,
+            position: result.position,
+            context: result.context,
+          },
+        });
+        if (result.mentioned) mentionedCount++;
+      }
+    } catch (err) {
+      console.warn(`[ai-search] DataForSEO AI Overview failed for ${client.name}:`, err instanceof Error ? err.message : err);
+    }
+
     // 5. Log ApiUsage
     const cost = calculateClaudeCost(
       "haiku-4-5",

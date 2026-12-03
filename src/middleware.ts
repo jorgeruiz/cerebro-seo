@@ -19,11 +19,16 @@ export async function middleware(request: NextRequest) {
   // Para el resto de rutas protegidas, verificar sesión (NextAuth JWT).
   const token = await getToken({ req: request });
   if (!token) {
-    // request.nextUrl preserva el host original del reverse proxy.
-    // request.url dentro de un contenedor resuelve a localhost:3000.
+    // Build public URL from X-Forwarded-* headers or NEXTAUTH_URL
+    // request.nextUrl.href inside Docker resolves to localhost:3000
+    const proto = request.headers.get("x-forwarded-proto") ?? "https";
+    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "";
+    const publicBase = host ? `${proto}://${host}` : (process.env.NEXTAUTH_URL ?? "");
+    const callbackUrl = publicBase ? `${publicBase}${pathname}${request.nextUrl.search}` : request.nextUrl.href;
+
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
-    loginUrl.searchParams.set("callbackUrl", request.nextUrl.href);
+    loginUrl.searchParams.set("callbackUrl", callbackUrl);
     return NextResponse.redirect(loginUrl);
   }
 
