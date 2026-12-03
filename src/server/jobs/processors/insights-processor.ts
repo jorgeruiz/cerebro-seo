@@ -455,19 +455,27 @@ export async function runInsightsProcessor(
   );
 
   // 6. Persistir en PostgreSQL
+  const VALID_TYPES = new Set(["OPPORTUNITY", "WARNING", "WIN", "INFO"]);
   if (deduped.length > 0) {
-    await prisma.insight.createMany({
-      data: deduped.map((i) => ({
-        clientId,
-        type: i.type.toUpperCase() as "OPPORTUNITY" | "WARNING" | "WIN" | "INFO",
-        severity: i.severity,
-        title: i.title,
-        description: i.description,
-        suggestedAction: i.action,
-        affectedUrls: i.affectedUrls ?? [],
-        affectedKeywords: i.affectedKeywords ?? [],
-      })),
-    });
+    const validInsights = deduped
+      .map((i) => {
+        const rawType = i.type.toUpperCase();
+        // Map invalid types to closest valid one
+        const type = VALID_TYPES.has(rawType)
+          ? rawType as "OPPORTUNITY" | "WARNING" | "WIN" | "INFO"
+          : rawType === "CRITICAL" ? "WARNING" : "INFO";
+        return {
+          clientId,
+          type,
+          severity: i.severity,
+          title: i.title,
+          description: i.description,
+          suggestedAction: i.action,
+          affectedUrls: i.affectedUrls ?? [],
+          affectedKeywords: i.affectedKeywords ?? [],
+        };
+      });
+    await prisma.insight.createMany({ data: validInsights });
   }
 
   // 7. Calcular costo y registrar ApiUsage

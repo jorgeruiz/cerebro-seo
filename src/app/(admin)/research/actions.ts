@@ -1,6 +1,7 @@
 "use server";
 
 import { getSession } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { dataForSeoProvider } from "@/server/providers/dataforseo";
 import {
   classifyAeoResearchEphemeral,
@@ -20,6 +21,7 @@ export interface KeywordResearchResult {
   questionCount: number;
   aeo: AeoResearchResult;
   cost: number;
+  reportId?: string;
 }
 
 export interface DomainResearchResult {
@@ -79,13 +81,11 @@ export async function actionResearchKeywords({
         limit: 100,
         locationName,
         languageName,
-      })
-      .catch(() => [] as KeywordIdea[]);
+      });
 
     // 2. Question keywords filtradas (cache 7d)
     const labsQuestions = await dataForSeoProvider
-      .getQuestionKeywords(cleanSeeds, { limit: 80, locationName, languageName })
-      .catch(() => [] as QuestionKeyword[]);
+      .getQuestionKeywords(cleanSeeds, { limit: 80, locationName, languageName });
 
     // 3. PAA de SERP por seed en paralelo (cache 7d, ~$0.002/req × seed)
     const paaResults = await Promise.allSettled(
@@ -130,6 +130,20 @@ export async function actionResearchKeywords({
       cost = classified.cost;
     }
 
+    // Persist research report
+    const report = await prisma.researchReport.create({
+      data: {
+        domain: cleanSeeds.slice(0, 3).join(" / "),
+        type: "keywords",
+        seeds: cleanSeeds,
+        country,
+        language,
+        data: { ideas, questions: allQuestions, aeo } as unknown as Parameters<typeof prisma.researchReport.create>[0]["data"]["data"],
+        claudeCost: cost,
+        triggeredBy: session.user.email ?? undefined,
+      },
+    });
+
     return {
       ok: true,
       data: {
@@ -138,6 +152,7 @@ export async function actionResearchKeywords({
         questionCount: allQuestions.length,
         aeo,
         cost,
+        reportId: report.id,
       },
     };
   } catch (err) {

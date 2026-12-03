@@ -61,7 +61,16 @@ function fmtCpc(n: number | null) {
 // ─── Keyword Ideas Table ───────────────────────────────────────────────────
 
 function KeywordTable({ ideas }: { ideas: KeywordIdea[] }) {
-  if (ideas.length === 0) return null;
+  if (ideas.length === 0) {
+    return (
+      <div className="bg-card rounded-xl border border-border p-8 text-center">
+        <p className="text-sm font-medium text-muted-foreground">Sin ideas de keyword</p>
+        <p className="text-xs text-muted-foreground/60 mt-1">
+          DataForSEO no devolvió resultados para estas seeds. Prueba con keywords más generales o verifica la conexión.
+        </p>
+      </div>
+    );
+  }
   return (
     <section className="space-y-3">
       <div className="flex items-center gap-2.5 font-mono text-[0.7rem] text-muted-foreground uppercase tracking-[0.1em]">

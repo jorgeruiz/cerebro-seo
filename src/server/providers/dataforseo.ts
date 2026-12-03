@@ -295,7 +295,7 @@ export class DataForSeoProvider implements SeoDataProvider {
   //   depth:100 ≈ $0.0051/req  ← evitar en bulk
   // Envía las tasks y luego hace polling hasta que completan.
 
-  async bulkGetRankings(keywords: KeywordQuery[], depth = 30): Promise<BulkRankingResult[]> {
+  async bulkGetRankings(keywords: KeywordQuery[], depth = 30, options?: { loadAsyncAiOverview?: boolean }): Promise<BulkRankingResult[]> {
     if (keywords.length === 0) return [];
 
     // Build a lookup by index for tag-based matching
@@ -316,6 +316,7 @@ export class DataForSeoProvider implements SeoDataProvider {
           language_code: kw.language,
           depth,
           tag: String(i + batchIdx), // Use keyword index as tag for reliable matching
+          ...(options?.loadAsyncAiOverview && { load_async_ai_overview: true }),
         }))
       );
 
@@ -402,6 +403,46 @@ export class DataForSeoProvider implements SeoDataProvider {
           const serpItems = task.result[0]?.items ?? [];
           let found = false;
 
+          // Extract AI Overview data if present
+          let aiOverview: AiOverviewData | undefined;
+          if (options?.loadAsyncAiOverview) {
+            const aiItem = serpItems.find((item) => item.type === "ai_overview");
+            const resultMeta = task.result[0] as unknown as { asynchronous_ai_overview?: boolean } | undefined;
+            if (aiItem) {
+              // Parse references/citations from AI Overview
+              const refs: AiOverviewCitation[] = [];
+              const aiRefs = (aiItem as unknown as { references?: Array<{ url?: string; position?: number }> }).references ?? [];
+              for (let ri = 0; ri < aiRefs.length; ri++) {
+                const ref = aiRefs[ri];
+                if (ref.url) refs.push({ url: ref.url, position: ri + 1 });
+              }
+              // Also check items within the AI Overview block
+              const aiItems = (aiItem as unknown as { items?: Array<{ url?: string }> }).items ?? [];
+              for (let ri = 0; ri < aiItems.length; ri++) {
+                const sub = aiItems[ri];
+                if (sub.url && !refs.some((r) => r.url === sub.url)) {
+                  refs.push({ url: sub.url, position: refs.length + 1 });
+                }
+              }
+              const domainCited = kw.domain
+                ? refs.some((r) => domainMatches(r.url, kw.domain, undefined))
+                : false;
+              aiOverview = {
+                hasAiOverview: true,
+                aiOverviewAsync: !!resultMeta?.asynchronous_ai_overview,
+                cited: domainCited,
+                citations: domainCited ? refs.filter((r) => domainMatches(r.url, kw.domain, undefined)) : [],
+              };
+            } else {
+              aiOverview = {
+                hasAiOverview: false,
+                aiOverviewAsync: !!resultMeta?.asynchronous_ai_overview,
+                cited: false,
+                citations: [],
+              };
+            }
+          }
+
           for (const entry of serpItems) {
             if (entry.type !== "organic") continue;
             const url: string = entry.url ?? "";
@@ -422,6 +463,7 @@ export class DataForSeoProvider implements SeoDataProvider {
                 fetchStatus: "OK" as const,
                 fetchError: null,
                 depth,
+                aiOverview,
               });
               found = true;
               break;
@@ -441,6 +483,7 @@ export class DataForSeoProvider implements SeoDataProvider {
               fetchStatus: "NOT_IN_TOP_N" as const,
               fetchError: null,
               depth,
+              aiOverview,
             });
           }
         } catch (err) {
@@ -997,6 +1040,7 @@ export class DataForSeoProvider implements SeoDataProvider {
     const ideas: KeywordIdea[] = [];
 
     for (const task of data.tasks ?? []) {
+      assertTaskOk(task, "/dataforseo_labs/google/related_keywords/live");
       for (const result of task.result ?? []) {
         // related_keywords returns items with keyword_data nested inside
         const resultAny = result as Record<string, unknown>;
@@ -1058,8 +1102,10 @@ export class DataForSeoProvider implements SeoDataProvider {
     options?: { limit?: number; locationName?: string; languageName?: string },
     clientId?: string
   ): Promise<QuestionKeyword[]> {
+    const loc = options?.locationName ?? "Mexico";
+    const lang = options?.languageName ?? "Spanish";
     const seedsHash = seeds.slice(0, 5).join(",").slice(0, 80);
-    const cacheKey = `aeo:questions:${seedsHash}`;
+    const cacheKey = `aeo:questions:${seedsHash}:${loc}:${lang}`;
 
     try {
       const cached = await redis.get(cacheKey);
@@ -1109,7 +1155,7 @@ export class DataForSeoProvider implements SeoDataProvider {
     language = "es",
     clientId?: string
   ): Promise<QuestionKeyword[]> {
-    const cacheKey = `aeo:paa:${keyword}:${country}`;
+    const cacheKey = `aeo:paa:${keyword}:${country}:${language}`;
 
     try {
       const cached = await redis.get(cacheKey);
@@ -1117,26 +1163,42 @@ export class DataForSeoProvider implements SeoDataProvider {
     } catch { /* Redis caído */ }
 
     const { data, cost } = await dfsPost<DfsSerpItem>(
-      "/serp/google/organic/live/regular",
-      [{ keyword, location_code: locationCode(country), language_code: language, depth: 10 }]
+      "/serp/google/organic/live/advanced",
+      [{ keyword, location_code: locationCode(country), language_code: language, depth: 20 }]
     );
 
-    void logUsage({ endpoint: "serp/organic/live/paa", cost, clientId });
+    void logUsage({ endpoint: "serp/organic/live/advanced", cost, clientId });
 
     const task = data.tasks?.[0];
+    if (task) assertTaskOk(task, "/serp/google/organic/live/advanced");
     const items: DfsSerpItem[] =
       (task?.result?.[0] as unknown as { items?: DfsSerpItem[] })?.items ?? [];
 
-    const questions: QuestionKeyword[] = items
-      .filter((item) => item.type === "people_also_ask" && item.title)
-      .map((item) => ({
-        keyword: item.title!,
-        volume: null,
-        kd: null,
-        cpc: null,
-        intent: "informational",
-        source: "serp_paa" as const,
-      }));
+    // Extract PAA questions (nested in advanced SERP)
+    const questions: QuestionKeyword[] = [];
+    for (const item of items) {
+      // PAA: items can contain nested items array
+      if (item.type === "people_also_ask") {
+        const nested = (item as unknown as { items?: Array<{ title?: string }> }).items;
+        if (Array.isArray(nested)) {
+          for (const sub of nested) {
+            if (sub.title) {
+              questions.push({ keyword: sub.title, volume: null, kd: null, cpc: null, intent: "informational", source: "serp_paa" as const });
+            }
+          }
+        } else if (item.title) {
+          questions.push({ keyword: item.title, volume: null, kd: null, cpc: null, intent: "informational", source: "serp_paa" as const });
+        }
+      }
+      // Featured snippet
+      if (item.type === "featured_snippet" && item.title) {
+        questions.push({ keyword: item.title, volume: null, kd: null, cpc: null, intent: "informational", source: "serp_featured" as const });
+      }
+      // AI Overview
+      if (item.type === "ai_overview" && item.title) {
+        questions.push({ keyword: item.title, volume: null, kd: null, cpc: null, intent: "informational", source: "serp_ai_overview" as const });
+      }
+    }
 
     try {
       await redis.setex(cacheKey, 7 * 24 * 3600, JSON.stringify(questions));
@@ -1144,6 +1206,57 @@ export class DataForSeoProvider implements SeoDataProvider {
 
     return questions;
   }
+  // ── getLlmMentions ───────────────────────────────────────────────────────
+  // DataForSEO AI Overview / LLM endpoint. Checks if a brand is mentioned
+  // in LLM responses for given keywords. Used for GEO measurement.
+  // Cost: ~$0.002/keyword. Cache: 7 days.
+
+  async getLlmMentions(
+    keyword: string,
+    brand: string,
+    options?: { llmSource?: string; country?: string; language?: string },
+    clientId?: string,
+  ): Promise<{ mentioned: boolean; position: number | null; context: string | null; llmSource: string }> {
+    const llmSource = options?.llmSource ?? "chatgpt";
+    const country = options?.country ?? "MX";
+    const language = options?.language ?? "es";
+    const cacheKey = `cache:dataforseo:llm-mention:${keyword}:${brand}:${llmSource}:${country}`;
+
+    try {
+      const cached = await redis.get(cacheKey);
+      if (cached !== null) return JSON.parse(cached);
+    } catch { /* Redis caído */ }
+
+    // DataForSEO AI Overview endpoint
+    const path = "/dataforseo_labs/google/ai_overview/live";
+    try {
+      const { data, cost } = await dfsPost<Record<string, unknown>>(path, [{
+        keyword,
+        location_code: locationCode(country),
+        language_code: language,
+      }]);
+
+      void logUsage({ endpoint: "labs/ai_overview", cost, clientId });
+
+      const task = data.tasks?.[0] as Record<string, unknown> | undefined;
+      if (task) assertTaskOk(task as { id: string; status_code: number; status_message: string }, path);
+
+      const result = (task?.result as Array<Record<string, unknown>>)?.[0];
+      const items = (result?.items ?? []) as Array<Record<string, unknown>>;
+      const text = items.map((i) => String(i.text ?? i.description ?? "")).join(" ").toLowerCase();
+      const brandLower = brand.toLowerCase();
+      const mentioned = text.includes(brandLower);
+      const context = mentioned ? text.slice(0, 500) : null;
+
+      const out = { mentioned, position: null, context, llmSource };
+      try { await redis.setex(cacheKey, 7 * 24 * 3600, JSON.stringify(out)); } catch { /* */ }
+      return out;
+    } catch (err) {
+      console.warn(`[dataforseo] getLlmMentions failed for "${keyword}":`, err instanceof Error ? err.message : err);
+      return { mentioned: false, position: null, context: null, llmSource };
+    }
+  }
+
   // ── getTopKeywords ──────────────────────────────────────────────────────
   // DataForSEO Labs — Ranked Keywords. Devuelve las top N keywords por las
   // que un dominio rankea, ordenadas por volumen de búsqueda descendente.
@@ -1250,7 +1363,7 @@ export interface QuestionKeyword {
   kd: number | null;
   cpc: number | null;
   intent: string | null;
-  source: "labs" | "serp_paa";
+  source: "labs" | "serp_paa" | "serp_featured" | "serp_ai_overview";
 }
 
 // ─── DataForSEO response types (partial) ──────────────────────────────────────
@@ -1501,8 +1614,21 @@ export interface StrikingDistanceKeyword {
 
 export type RankingFetchStatus = "OK" | "NOT_IN_TOP_N" | "FAILED" | "SKIPPED";
 
+export interface AiOverviewCitation {
+  url: string;
+  position: number;
+}
+
+export interface AiOverviewData {
+  hasAiOverview: boolean;
+  aiOverviewAsync: boolean;
+  cited: boolean;
+  citations: AiOverviewCitation[];
+}
+
 export interface BulkRankingResult extends RankingResult {
   fetchStatus: RankingFetchStatus;
   fetchError: string | null;
   depth: number;
+  aiOverview?: AiOverviewData;
 }
