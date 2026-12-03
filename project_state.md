@@ -2,9 +2,44 @@
 
 > Documento vivo. Se actualiza al inicio y cierre de cada sesión de trabajo.
 
-**Última actualización:** 2026-11-19 (F2e — contexto del cliente + claims)
-**Fase actual:** F2e implementado. Pendiente: verificar en producción con Ayrisa.
-**Próximo hito:** Verificar claims en prod. Luego F2d (reporte + terminal) → F3 (Oficina).
+**Última actualización:** 2026-12-03 (Keywords: URL objetivo, dedup, superseded, aprobaciones)
+**Fase actual:** Gestión de keywords hardened. AI Overviews en progreso.
+**Próximo hito:** AI Overviews de Google (DataForSEO) → Feature 3 de petición-cerebro-keywords.
+
+### ✅ Gestión de keywords + aprobaciones (2026-12-03)
+
+**Contexto:** Petición del analista SEO (peticion-cerebro-keywords.md) + pedido de Jorge para aprobaciones.
+
+**Implementado:**
+
+1. **Aprobar para Ejecutor** (commit `6ebc079`):
+   - Schema: `approvedBy`/`approvedAt` en MonthlyPlan y PlanTask
+   - Server actions: actionApproveTask, actionApprovePlan, actionApproveBatch
+   - Agent API: GET /api/agent/v1/approvals?since=ISO + approval data en planes existentes
+   - UI: botón por tarea, "Aprobar todo" por plan, badge de aprobación
+
+2. **URL objetivo editable + canibalización** (commit `e9d0e7a`):
+   - Schema: `urlMatch` en KeywordRanking, `targetUrlChangedBy`/`At` en Keyword
+   - UI: columna URL objetivo editable inline, filtros URL equivocada/sin objetivo/canibalización
+   - Agent API: PATCH /keywords/{id}, PATCH /keywords/batch, GET /keywords/{id}
+   - Rankings API: incluye keywordId, urlMatch, cannibalization[], country, language, locationCode
+   - Rank tracking: computa urlMatch automáticamente al crear ranking
+
+3. **Detectar/fusionar keywords duplicadas** (commit `150ada6`):
+   - Lib keyword-dedup: detección por term normalizado + país + idioma, y corridas duplicadas
+   - UI: DuplicatesPanel con merge individual/masivo, limpieza de corridas
+   - Agent API: GET /clients/{id}/keywords/duplicates, DELETE /keywords/{id}
+   - Scheduler guard: Redis lock (15 min) previene double-fire del cron
+
+4. **FAILED superseded + relanzar** (commit `9396c41`):
+   - Schema: `superseded` Boolean en KeywordRanking (backfill en migración)
+   - Processor: auto-marca FAILED como superseded cuando retry OK
+   - UI: filtro FAILED, botón rerun por keyword, superseded excluidas de stats
+   - Agent API: superseded en GET rankings, POST /keywords/{id}/rerun (rate-limit 10 min)
+
+**Pendiente:**
+- Feature #3: AI Overviews de Google (DataForSEO `load_async_ai_overview`)
+- Feature #2 de pedido original de Jorge: La Oficina API (Cerebro WEB, otro repo)
 
 ### ✅ F2e — Contexto del cliente + verificación de afirmaciones (2026-11-19)
 

@@ -1,6 +1,6 @@
 # Cerebro SEO — Architecture
 
-**Última actualización:** 2026-11-12 (v13 — F1b: clasificador único, NEEDS_DEFINITION/INPUT/BLOCKED, ClassificationEvent)
+**Última actualización:** 2026-12-03 (v14 — keywords: URL objetivo, dedup, superseded, aprobaciones, agent API keywords)
 
 ---
 
@@ -909,13 +909,46 @@ no clone completo cada vez).
 
 ---
 
-## 10. Variables de entorno
+## 10. Agent API (read-only para agentes Grok)
+
+Auth: Bearer token (`AGENT_API_TOKEN`), rate limit 60 req/min, logging a `JobLog`.
+
+**Endpoints principales:**
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| GET | /api/agent/v1/clients | Lista clientes activos |
+| GET | /api/agent/v1/clients/{id} | Detalle de cliente |
+| GET | /api/agent/v1/clients/{id}/plans | Planes del cliente (incluye approvedBy/At) |
+| POST | /api/agent/v1/clients/{id}/plans | Crear plan mensual |
+| GET | /api/agent/v1/plans/{planId} | Plan con acciones (incluye approvedBy/At) |
+| PATCH | /api/agent/v1/plans/{planId} | Cambiar status del plan |
+| POST | /api/agent/v1/plans/{planId}/actions | Agregar acciones a un plan |
+| GET | /api/agent/v1/approvals?since=ISO | Aprobaciones recientes |
+| GET | /api/agent/v1/clients/{id}/rankings | Rankings con urlMatch, superseded, cannibalization |
+| GET | /api/agent/v1/clients/{id}/keywords/duplicates | Duplicados de keywords + corridas |
+| GET | /api/agent/v1/keywords/{id} | Detalle keyword |
+| PATCH | /api/agent/v1/keywords/{id} | Editar targetUrl |
+| DELETE | /api/agent/v1/keywords/{id} | Soft-delete keyword |
+| PATCH | /api/agent/v1/keywords/batch | Editar targetUrl en lote |
+| POST | /api/agent/v1/keywords/{id}/rerun | Relanzar keyword FAILED (rate-limit 10 min) |
+
+**Keyword management (2026-12-03):**
+- `Keyword.targetUrl`: editable por UI y API; validación de dominio del cliente
+- `KeywordRanking.urlMatch`: computed al crear ranking (targetUrl vs rankingUrl)
+- `KeywordRanking.superseded`: FAILED con retry OK marcadas automáticamente
+- Canibalización: 2+ URLs distintas para misma keyword en 14 días (computed on-the-fly)
+- Dedup: Redis lock en scheduler (15 min TTL) previene double-fire
+
+---
+
+## 11. Variables de entorno
 
 Ver `.env.example` en la raíz. Validadas con Zod en `src/env.ts` al startup — la app no arranca si falta cualquier variable requerida.
 
 ---
 
-## 11. Decisiones técnicas pendientes
+## 12. Decisiones técnicas pendientes
 
 1. **Single Sign-On real** entre Cerebro y Cerebro SEO: cookie en dominio padre `clicksociety.mx` vs login separado con mismas credenciales. *Resolver antes de Fase 2 en producción.*
 2. **Almacenamiento de PDFs:** recomendación: Cloudflare R2. Confirmar al implementar ReportAgent en Fase 4.
