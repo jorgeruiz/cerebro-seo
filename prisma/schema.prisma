@@ -226,7 +226,9 @@ model Keyword {
   term       String
   country    String    @default("MX")
   language   String    @default("es")
-  targetUrl  String?
+  targetUrl          String?
+  targetUrlChangedBy String?    // slug of who set/changed targetUrl
+  targetUrlChangedAt DateTime?  // when targetUrl was last changed
   isPriority Boolean   @default(false)
   category   String?   // e.g. "Seguridad", "Redes" — assigned during keyword research
   createdAt  DateTime  @default(now())
@@ -253,6 +255,7 @@ model KeywordRanking {
   depth        Int?     // SERP depth used (e.g. 30, 100)
   locationCode Int?     // DataForSEO location code (e.g. 2484 = Mexico)
   checkedAt    DateTime? // When the SERP was actually checked
+  urlMatch     Boolean?  // null = no targetUrl set, true = rankingUrl matches targetUrl, false = mismatch
 
   @@index([keywordId, date])
   @@index([keywordId, fetchStatus])

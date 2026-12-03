@@ -47,6 +47,8 @@ export interface KeywordRow {
   targetUrl: string | null;
   currentPosition: number | null;
   rankingUrl: string | null;
+  urlMatch: boolean | null; // null = no targetUrl, true = match, false = mismatch
+  cannibalization: string[]; // distinct URLs that ranked for this keyword in 14-day window
   delta7d: number | null;
   delta30d: number | null;
   lastTracked: Date | null;
@@ -54,6 +56,17 @@ export interface KeywordRow {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function normalizeUrlForComparison(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    // Normalize: lowercase host, strip trailing slash, strip www
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const path = parsed.pathname.replace(/\/$/, "") || "/";
+    return `${host}${path}`;
+  } catch { return url.toLowerCase(); }
+}
 
 function buildKeywordRows(
   keywords: NonNullable<Awaited<ReturnType<typeof getKeywordsData>>>["keywords"]
@@ -82,6 +95,29 @@ function buildKeywordRows(
         ? rank30dAgo.position - latest.position
         : null;
 
+    // urlMatch: compare targetUrl vs latest rankingUrl
+    let urlMatch: boolean | null = null;
+    if (kw.targetUrl && latest?.rankingUrl) {
+      const normalizedTarget = normalizeUrlForComparison(kw.targetUrl);
+      const normalizedRanking = normalizeUrlForComparison(latest.rankingUrl);
+      urlMatch = normalizedTarget === normalizedRanking;
+    } else if (kw.targetUrl && !latest?.rankingUrl) {
+      urlMatch = false; // has target but not ranking
+    }
+    // null targetUrl → urlMatch stays null
+
+    // Cannibalization: distinct rankingUrls in 14-day window (excluding nulls)
+    const fourteenDaysAgo = Date.now() - 14 * 86400000;
+    const recentUrls = sorted
+      .filter((r) => +r.date >= fourteenDaysAgo && r.rankingUrl && (r.fetchStatus === "OK" || r.fetchStatus === null))
+      .map((r) => r.rankingUrl!);
+    const uniqueNormalized = new Map<string, string>();
+    for (const u of recentUrls) {
+      const key = normalizeUrlForComparison(u);
+      if (key && !uniqueNormalized.has(key)) uniqueNormalized.set(key, u);
+    }
+    const cannibalization = uniqueNormalized.size >= 2 ? Array.from(uniqueNormalized.values()) : [];
+
     return {
       id: kw.id,
       term: kw.term,
@@ -90,6 +126,8 @@ function buildKeywordRows(
       targetUrl: kw.targetUrl,
       currentPosition: latest?.position ?? null,
       rankingUrl: latest?.rankingUrl ?? null,
+      urlMatch,
+      cannibalization,
       delta7d,
       delta30d,
       lastTracked: latest?.date ?? null,
@@ -248,7 +286,7 @@ export default async function KeywordsPage({ params }: { params: { id: string } 
             {/* Tabla de keywords */}
             <section>
               <SectionHeader>Todas las keywords</SectionHeader>
-              <KeywordsTable rows={rows} clientId={client.id} />
+              <KeywordsTable rows={rows} clientId={client.id} clientDomain={client.domain} />
             </section>
 
             {/* Gráfica de evolución */}

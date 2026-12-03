@@ -36,6 +36,17 @@ export interface TrackingResult {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/** Normalize a URL for comparison: lowercase host (strip www), path without trailing slash */
+function normalizeUrlForMatch(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const path = parsed.pathname.replace(/\/$/, "") || "/";
+    return `${host}${path}`;
+  } catch { return url.toLowerCase(); }
+}
+
 /** Inicio del día en UTC (para agrupar rankings por día) */
 function todayUtc(): Date {
   const d = new Date();
@@ -173,7 +184,7 @@ export async function runRankTrackingProcessor(
       isPriority: mode === "priority",
       deletedAt: null,
     },
-    select: { id: true, term: true, country: true, language: true },
+    select: { id: true, term: true, country: true, language: true, targetUrl: true },
   });
 
   if (keywords.length === 0) {
@@ -282,6 +293,14 @@ export async function runRankTrackingProcessor(
     // Count drops only for valid measurements
     if (delta !== null && delta < -5) positionDrops++;
 
+    // Compute urlMatch: compare keyword.targetUrl vs actual rankingUrl
+    let urlMatch: boolean | null = null;
+    if (kw.targetUrl && result.rankingUrl) {
+      urlMatch = normalizeUrlForMatch(kw.targetUrl) === normalizeUrlForMatch(result.rankingUrl);
+    } else if (kw.targetUrl && !result.rankingUrl) {
+      urlMatch = false;
+    }
+
     await prisma.keywordRanking.create({
       data: {
         keywordId: kw.id,
@@ -295,6 +314,7 @@ export async function runRankTrackingProcessor(
         depth: result.depth,
         locationCode: locationCode(kw.country),
         checkedAt: result.checkedAt,
+        urlMatch,
       },
     });
 
