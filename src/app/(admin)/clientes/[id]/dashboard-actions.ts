@@ -103,10 +103,24 @@ function computeDelta(current: number | null, previous: number | null): number |
 
 // ─── Main data fetch ────────────────────────────────────────────────────────
 
+const EMPTY_DATA: DashboardData = {
+  kpis: [], current: [], comparison: [], queries: [],
+  intentBreakdown: [], rankDistribution: [], taskMarkers: [],
+  hasData: false, sectionActive: false,
+};
+
 export async function getDashboardData(
   clientId: string,
   filters: DashboardFilters,
 ): Promise<DashboardData> {
+  // Guard: if the snapshot tables don't exist yet (migration pending), return empty
+  try {
+    await prisma.seoDailySnapshot.count({ where: { clientId }, take: 1 });
+  } catch {
+    console.warn("[dashboard] SeoDailySnapshot table not ready, returning empty");
+    return EMPTY_DATA;
+  }
+
   const { from, to } = getRangeDate(filters.range, filters.customFrom);
   const compRange = getComparisonRange(from, to, filters.compare);
   const sectionActive = !!filters.section?.trim();
