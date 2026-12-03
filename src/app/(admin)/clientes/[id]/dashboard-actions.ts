@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/db";
+import { Prisma } from "@prisma/client";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -157,7 +158,7 @@ export async function getDashboardData(
       GROUP BY date
       ORDER BY date
     `
-    : await prisma.$queryRaw<SeoAggRow[]>`
+    : await prisma.$queryRaw<SeoAggRow[]>(Prisma.sql`
     SELECT
       date,
       SUM(clicks)::bigint AS clicks,
@@ -171,11 +172,11 @@ export async function getDashboardData(
     FROM "SeoDailySnapshot"
     WHERE "clientId" = ${clientId}
       AND date >= ${from} AND date <= ${to}
-      ${deviceFilter ? prisma.$queryRaw`AND device = ${deviceFilter}` : prisma.$queryRaw``}
-      ${countryFilter ? prisma.$queryRaw`AND country = ${countryFilter}` : prisma.$queryRaw``}
+      ${deviceFilter ? Prisma.sql`AND device = ${deviceFilter}` : Prisma.empty}
+      ${countryFilter ? Prisma.sql`AND country = ${countryFilter}` : Prisma.empty}
     GROUP BY date
     ORDER BY date
-  `;
+  `);
 
   // Map to simpler structure
   const seoRows = seoAgg.map((r) => ({
@@ -190,7 +191,7 @@ export async function getDashboardData(
 
   let compSeoRows: typeof seoRows = [];
   if (compRange) {
-    const compAgg = await prisma.$queryRaw<SeoAggRow[]>`
+    const compAgg = await prisma.$queryRaw<SeoAggRow[]>(Prisma.sql`
       SELECT
         date,
         SUM(clicks)::bigint AS clicks,
@@ -204,11 +205,11 @@ export async function getDashboardData(
       FROM "SeoDailySnapshot"
       WHERE "clientId" = ${clientId}
         AND date >= ${compRange.from} AND date <= ${compRange.to}
-        ${deviceFilter ? prisma.$queryRaw`AND device = ${deviceFilter}` : prisma.$queryRaw``}
-        ${countryFilter ? prisma.$queryRaw`AND country = ${countryFilter}` : prisma.$queryRaw``}
+        ${deviceFilter ? Prisma.sql`AND device = ${deviceFilter}` : Prisma.empty}
+        ${countryFilter ? Prisma.sql`AND country = ${countryFilter}` : Prisma.empty}
       GROUP BY date
       ORDER BY date
-    `;
+    `);
     compSeoRows = compAgg.map((r) => ({
       date: r.date,
       clicks: Number(r.clicks),
