@@ -845,6 +845,23 @@ El Dockerfile usa `ARG`/`ENV` con valores placeholder antes del build. Easypanel
 
 ## 8. Bitácora de sesiones
 
+### Sesión — 2026-12-03 ✅ Sync Notion unificado (plataforma, GSC/GA4, repo)
+**Participantes:** Jorge + Claude
+**Problema:** clientes Next.js en Notion veían "El chat de cambios solo está disponible para sitios Next.js" y la portada "Sin datos de dashboard" (ej. Click Society), aunque Notion estaba completo.
+**Causa:** (1) el botón Sync (`sync-action.ts`) no tocaba `Site` y creaba clientes sin sitio; (2) el job `sync:cerebro` solo copiaba GSC/GA4 al crear el cliente; (3) solo se leía "Plataforma Blog" con mapeo exacto; (4) "Repo GitHub" de Notion no se leía.
+
+**Implementado:**
+- `src/lib/notion-client-sync.ts`: lógica única para botón y job. Crea Site si falta; plataforma desde "Plataforma web" (fallback "Plataforma Blog"), Notion manda; GSC, GA4, repo y Proyecto Vercel se llenan solo si están vacíos localmente; registra jobs de clientes nuevos/reactivados; encola `dashboard:snapshot` inmediato al obtener GSC.
+- `notion-direct.ts`: `normalizeFramework` (tolerante a mayúsculas/espacios/puntos) y `parseGithubRepo`.
+- Selección de sitio determinística (`orderBy id asc`) en agent-chat y dashboard-snapshot.
+- Tests: `src/lib/__tests__/notion-client-sync.test.ts`.
+
+**Decisiones:**
+- 2026-12-03 — Notion es fuente de verdad para la plataforma cuando da un valor claro; GSC/GA4/repo locales configurados a mano no se sobrescriben.
+- 2026-12-03 — El botón Sync no desactiva clientes ausentes de Notion; eso lo sigue haciendo solo el job cada 6 h.
+
+**Pendiente:** tests preexistentes fallando (schedulers jobId `insights:` vs `-`, rank-tracking, branch-integrity) — no relacionados con este cambio.
+
 ### Sesión S3 — 2026-10-08 ✅ COMPLETA (Página Plan Mensual + flujo end-to-end)
 **Participantes:** Jorge + Claude Code
 **Resultado:** ✅ Página `/clientes/[id]/plan-mensual` completa con flujo de ejecución conectado al worker.

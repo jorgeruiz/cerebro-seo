@@ -31,17 +31,29 @@ const SERVICE_SLUG_MAP: Record<string, string> = {
   "Contenidos":   "contenidos",
 };
 
-// Mapeo de "Plataforma Blog" de Notion al valor de Site.framework
-const FRAMEWORK_MAP: Record<string, string> = {
-  "Next.js":      "nextjs",
-  "NextJS":       "nextjs",
-  "next.js":      "nextjs",
-  "nextjs":       "nextjs",
-  "WordPress":    "wordpress",
-  "Wordpress":    "wordpress",
-  "wordpress":    "wordpress",
-  "WP":           "wordpress",
-};
+/**
+ * Normaliza el valor de plataforma de Notion ("Plataforma web" / "Plataforma Blog")
+ * al valor de Site.framework. Tolera mayúsculas, espacios, puntos y guiones:
+ * "Next.js", "Next JS", "nextjs", "NEXT-JS" → "nextjs".
+ */
+export function normalizeFramework(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  const key = raw.toLowerCase().replace(/[\s.\-_]/g, "");
+  if (key === "nextjs" || key === "next") return "nextjs";
+  if (key === "wordpress" || key === "wp") return "wordpress";
+  return "custom";
+}
+
+/**
+ * Convierte la URL del repo de Notion ("https://github.com/owner/name.git",
+ * "github.com/owner/name", "owner/name") a "owner/name". null si no se reconoce.
+ */
+export function parseGithubRepo(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+  const m = cleaned.match(/^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/i);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
 
 function toServiceSlug(notionValue: string): string {
   const mapped = SERVICE_SLUG_MAP[notionValue];
@@ -68,6 +80,8 @@ export interface SeededClient {
   ga4PropertyId: string | null;  // ej: "123456789" (solo el número)
   services: string[];            // slugs normalizados: ["seo", "google_ads", ...]
   framework: string | null;      // "nextjs" | "wordpress" | "custom" | null
+  githubRepo: string | null;     // "owner/name" (de "Repo GitHub")
+  vercelProjectId: string | null; // de "Proyecto Vercel"
 }
 
 /**
@@ -179,13 +193,18 @@ export async function getClientsFromNotion(): Promise<SeededClient[]> {
           ? serviceProp.multi_select.map((s) => toServiceSlug(s.name))
           : [];
 
-      // Plataforma Blog — campo "Plataforma Blog" (select) en Notion
-      const platformProp = props["Plataforma Blog"];
-      const platformRaw =
-        platformProp?.type === "select" ? platformProp.select?.name : undefined;
-      const framework = platformRaw
-        ? (FRAMEWORK_MAP[platformRaw] ?? "custom")
-        : null;
+      // Plataforma — "Plataforma web" (select) es la fuente primaria; "Plataforma Blog" es fallback.
+      const selectName = (propName: string): string | undefined => {
+        const key = Object.keys(props).find((k) => k.toLowerCase() === propName.toLowerCase());
+        const prop = key ? props[key] : undefined;
+        return prop?.type === "select" ? prop.select?.name ?? undefined : undefined;
+      };
+      const framework =
+        normalizeFramework(selectName("Plataforma web")) ??
+        normalizeFramework(selectName("Plataforma Blog"));
+
+      const githubRepo = parseGithubRepo(extractText(props["Repo GitHub"]));
+      const vercelProjectId = extractText(props["Proyecto Vercel"]).trim() || null;
 
       return {
         notionPageId: page.id.replace(/-/g, ""),
@@ -197,6 +216,8 @@ export async function getClientsFromNotion(): Promise<SeededClient[]> {
         ga4PropertyId: ga4PropertyId || null,
         services,
         framework,
+        githubRepo,
+        vercelProjectId,
       };
     });
 }

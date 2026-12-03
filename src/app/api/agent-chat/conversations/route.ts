@@ -34,6 +34,7 @@ export async function POST(req: Request) {
       domain: true,
       sites: {
         take: 1,
+        orderBy: { id: "asc" },
         select: { platform: true, githubRepo: true, url: true },
       },
     },

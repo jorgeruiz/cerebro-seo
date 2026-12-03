@@ -41,7 +41,7 @@ describe("cerebro-sync-worker logic", () => {
     const { prisma } = await import("@/lib/db");
 
     vi.mocked(getClientsFromNotion).mockResolvedValue([
-      { notionPageId: "abc123", name: "Nuevo Cliente", domain: "nuevo.mx", estado: "Activo", gscProperty: null, ga4PropertyId: null, services: ["seo"], siteUrl: "https://nuevo.mx", framework: null },
+      { notionPageId: "abc123", name: "Nuevo Cliente", domain: "nuevo.mx", estado: "Activo", gscProperty: null, ga4PropertyId: null, services: ["seo"], siteUrl: "https://nuevo.mx", framework: null, githubRepo: null, vercelProjectId: null },
     ]);
     vi.mocked(prisma.client.findUnique).mockResolvedValue(null);
 
@@ -70,7 +70,7 @@ describe("cerebro-sync-worker logic", () => {
     const { prisma } = await import("@/lib/db");
 
     vi.mocked(getClientsFromNotion).mockResolvedValue([
-      { notionPageId: "existing123", name: "Cliente Actualizado", domain: "cliente.mx", estado: "Activo", gscProperty: null, ga4PropertyId: null, services: ["seo", "google_ads"], siteUrl: "https://cliente.mx", framework: null },
+      { notionPageId: "existing123", name: "Cliente Actualizado", domain: "cliente.mx", estado: "Activo", gscProperty: null, ga4PropertyId: null, services: ["seo", "google_ads"], siteUrl: "https://cliente.mx", framework: null, githubRepo: null, vercelProjectId: null },
     ]);
     vi.mocked(prisma.client.findUnique).mockResolvedValue({
       id: "local-id-1", cerebroClientId: "existing123",
@@ -97,7 +97,7 @@ describe("cerebro-sync-worker logic", () => {
     const { prisma } = await import("@/lib/db");
 
     vi.mocked(getClientsFromNotion).mockResolvedValue([
-      { notionPageId: "paused456", name: "Cliente Pausado", domain: "pausado.mx", estado: "En Pausa", gscProperty: null, ga4PropertyId: null, services: ["seo"], siteUrl: "https://pausado.mx", framework: null },
+      { notionPageId: "paused456", name: "Cliente Pausado", domain: "pausado.mx", estado: "En Pausa", gscProperty: null, ga4PropertyId: null, services: ["seo"], siteUrl: "https://pausado.mx", framework: null, githubRepo: null, vercelProjectId: null },
     ]);
     vi.mocked(prisma.client.findUnique).mockResolvedValue(null);
 

@@ -42,6 +42,7 @@ export async function runDashboardSnapshotProcessor(
 
   const site = await prisma.site.findFirst({
     where: { clientId },
+    orderBy: { id: "asc" },
     select: { id: true, gscProperty: true, ga4Property: true },
   });
 
