@@ -113,8 +113,10 @@ process.on("SIGINT", shutdown);
   try {
     const { initSchedulers } = await import("@/server/jobs/schedulers");
     const { initWatchdogScheduler } = await import("@/server/jobs/schedulers/watchdog-scheduler");
+    const { initApprovalReconcilerScheduler } = await import("@/server/jobs/schedulers/approval-reconciler-scheduler");
     await initSchedulers();
     await initWatchdogScheduler();
+    await initApprovalReconcilerScheduler();
     console.log("[plan-runner] Schedulers registered.");
   } catch (err) {
     console.error("[plan-runner] Scheduler init failed:", err instanceof Error ? err.message : err);

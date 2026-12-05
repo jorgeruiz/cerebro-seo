@@ -954,6 +954,18 @@ model PlanTask {
   approvedAt         DateTime?      // cuándo se aprobó para ejecución
   completedById      String?
   completedAt        DateTime?
+
+  // ── Dispatch & claim fields (auto-ejecución) ──
+  waitingReason      String?        // "approval" | "review" | "human_step"
+  claimedBy          String?        // agent identifier that claimed this task
+  claimedAt          DateTime?
+  claimExpiresAt     DateTime?
+  attempts           Int            @default(0)
+  notionTaskId       String?        // ID de la fila en Notion "Solicitudes y Tareas"
+  notionTaskUrl      String?        // URL de la fila en Notion
+  dispatchedAt       DateTime?      // cuándo se despachó tras aprobación
+  lastNotifiedAt     DateTime?      // última notificación enviada sobre esta tarea
+
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
@@ -963,6 +975,7 @@ model PlanTask {
 
   @@index([planId, order])
   @@index([siteId])
+  @@index([status, approvedAt])    // for dispatch queries
 }
 
 model ClassificationEvent {

@@ -8,6 +8,7 @@
 
 import { prisma } from "@/lib/db";
 import type { ClientContext } from "./client-context";
+import { createNotionTask } from "@/lib/cerebro-tareas-bridge";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -173,43 +174,4 @@ export async function persistUnsourcedClaims(
 }
 
 // ─── Bridge: create task in Notion ──────────────────────────────────────────
-
-async function createNotionTask(params: {
-  clienteNombre: string;
-  clienteId?: string;
-  tarea: string;
-  responsable: string;
-  comentarios: string;
-  servicio: string[];
-  tipo: string;
-}): Promise<{ id: string; url: string } | null> {
-  const baseUrl = process.env.CEREBRO_API_URL;
-  const secret = process.env.SEO_INTERNAL_SECRET ?? process.env.CEREBRO_INTERNAL_SECRET;
-  if (!baseUrl || !secret) return null;
-
-  // Calculate due date: 3 business days from now
-  const due = new Date();
-  let added = 0;
-  while (added < 3) {
-    due.setDate(due.getDate() + 1);
-    if (due.getDay() !== 0 && due.getDay() !== 6) added++;
-  }
-
-  const res = await fetch(`${baseUrl}/api/internal/tareas`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${secret}`,
-    },
-    body: JSON.stringify({
-      ...params,
-      fecha: due.toISOString().slice(0, 10),
-      status: "Por hacer",
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  if (!res.ok) return null;
-  const data = await res.json() as { ok: boolean; data?: { id: string; url: string } };
-  return data.ok ? (data.data ?? null) : null;
-}
+// Extracted to src/lib/cerebro-tareas-bridge.ts — imported at top of file.

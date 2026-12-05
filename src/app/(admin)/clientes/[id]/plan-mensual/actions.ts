@@ -4,6 +4,7 @@ import { getSession, emailToSlug } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { planTaskQueue, decomposeQueue } from "@/server/jobs/queues";
 import { runTaskWatchdog } from "@/server/jobs/processors/task-watchdog";
+import { dispatchApprovedTasks, type DispatchResult } from "@/lib/plan/approval-dispatch";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -72,6 +73,8 @@ export interface PlanTaskFullView {
   statusChangedAt: string | null;
   approvedBy: string | null;
   approvedAt: string | null;
+  claimedBy: string | null;
+  claimedAt: string | null;
   steps: PlanStepView[];
   runs: TaskRunView[];
 }
@@ -222,6 +225,8 @@ export async function getPlanData(
       statusChangedAt: t.statusChangedAt?.toISOString() ?? null,
       approvedBy: t.approvedBy ?? null,
       approvedAt: t.approvedAt?.toISOString() ?? null,
+      claimedBy: t.claimedBy ?? null,
+      claimedAt: t.claimedAt?.toISOString() ?? null,
       steps: t.steps.map((s) => ({
         id: s.id,
         order: s.order,
@@ -1778,6 +1783,7 @@ export interface ApprovalResult {
   ok: boolean;
   error?: string;
   approved?: number;
+  dispatch?: DispatchResult;
 }
 
 /** Approve a single task for execution */
@@ -1793,7 +1799,7 @@ export async function actionApproveTask(
 
   const task = await prisma.planTask.findUnique({
     where: { id: taskId },
-    select: { id: true, approvedAt: true },
+    select: { id: true, planId: true, approvedAt: true },
   });
   if (!task) return { ok: false, error: "Tarea no encontrada." };
   if (task.approvedAt) return { ok: true, approved: 0 }; // already approved
@@ -1803,7 +1809,15 @@ export async function actionApproveTask(
     data: { approvedBy: slug, approvedAt: now },
   });
 
-  return { ok: true, approved: 1 };
+  // Dispatch: activar plan + enrutar tarea
+  const dispatch = await dispatchApprovedTasks({
+    planId: task.planId,
+    taskIds: [taskId],
+    approvedBy: slug,
+    source: "task",
+  });
+
+  return { ok: true, approved: 1, dispatch };
 }
 
 /** Approve all unapproved tasks in a plan + mark plan itself as approved */
@@ -1833,7 +1847,14 @@ export async function actionApprovePlan(
     data: { approvedBy: slug, approvedAt: now },
   });
 
-  return { ok: true, approved: count };
+  // Dispatch: activar plan + enrutar todas las tareas
+  const dispatch = await dispatchApprovedTasks({
+    planId,
+    approvedBy: slug,
+    source: "plan",
+  });
+
+  return { ok: true, approved: count, dispatch };
 }
 
 /** Batch-approve multiple plans (and all their tasks) */
@@ -1869,5 +1890,36 @@ export async function actionApproveBatch(
     data: { approvedBy: slug, approvedAt: now },
   });
 
-  return { ok: true, approved: count };
+  // Dispatch each plan
+  const allErrors: string[] = [];
+  let totalEjecutor = 0;
+  let totalFelix = 0;
+  let plansActivated = 0;
+
+  for (const p of plans) {
+    const d = await dispatchApprovedTasks({
+      planId: p.id,
+      approvedBy: slug,
+      source: "batch",
+    });
+    if (d.planActivated) plansActivated++;
+    totalEjecutor += d.ejecutorTasks;
+    totalFelix += d.felixTasks;
+    allErrors.push(...d.errors);
+  }
+
+  return {
+    ok: true,
+    approved: count,
+    dispatch: {
+      planActivated: plansActivated > 0,
+      tasksMovedToReady: 0,
+      ejecutorTasks: totalEjecutor,
+      felixTasks: totalFelix,
+      felixNotionCreated: 0,
+      felixNotionFailed: 0,
+      waitingApproval: 0,
+      errors: allErrors,
+    },
+  };
 }

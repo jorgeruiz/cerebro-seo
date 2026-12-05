@@ -214,7 +214,7 @@ export async function processTask(jobData: PlanTaskJobData): Promise<void> {
         });
         await prisma.planTask.update({
           where: { id: taskId },
-          data: { status: "WAITING_HUMAN", commitShas: allShas },
+          data: { status: "WAITING_HUMAN", waitingReason: "human_step", commitShas: allShas },
         });
         return; // stop processing — server action will re-enqueue
       }

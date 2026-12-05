@@ -2149,6 +2149,7 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
   const [selectedMonth, setSelectedMonth] = useState(initialPlan?.month ?? initialMonths[0]?.month ?? "");
   const [isActing, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [dispatchMessage, setDispatchMessage] = useState<string | null>(null);
   const [mergeWarnings, setMergeWarnings] = useState<string[]>([]);
 
   // Refresh data
@@ -2223,7 +2224,23 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
   }
 
   function handleApproveTask(taskId: string) {
-    handleAction(() => actionApproveTask(taskId));
+    setError(null);
+    setDispatchMessage(null);
+    startTransition(async () => {
+      const result = await actionApproveTask(taskId);
+      if (!result.ok && result.error) {
+        setError(result.error);
+      } else if (result.dispatch) {
+        const d = result.dispatch;
+        const parts: string[] = [];
+        if (d.planActivated) parts.push("Plan activado");
+        if (d.ejecutorTasks > 0) parts.push(`${d.ejecutorTasks} para Ejecutor`);
+        if (d.felixTasks > 0) parts.push(`${d.felixTasks} para Felix`);
+        if (d.waitingApproval > 0) parts.push(`${d.waitingApproval} esperan aprobación`);
+        if (parts.length > 0) setDispatchMessage(parts.join(". ") + ".");
+      }
+      await refresh();
+    });
   }
 
   function handleApprovePlan() {
@@ -2231,7 +2248,24 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
     const unapproved = plan.tasks.filter((t) => !t.approvedBy && t.status !== "DONE" && t.status !== "VOIDED").length;
     if (unapproved === 0) return;
     if (!confirm(`¿Aprobar ${unapproved} tarea${unapproved > 1 ? "s" : ""} para ejecución?`)) return;
-    handleAction(() => actionApprovePlan(plan.id));
+    setError(null);
+    setDispatchMessage(null);
+    startTransition(async () => {
+      const result = await actionApprovePlan(plan.id);
+      if (!result.ok && result.error) {
+        setError(result.error);
+      } else if (result.dispatch) {
+        const d = result.dispatch;
+        const parts: string[] = [];
+        if (d.planActivated) parts.push("Plan activado");
+        if (d.tasksMovedToReady > 0) parts.push(`${d.tasksMovedToReady} movidas a listas`);
+        if (d.ejecutorTasks > 0) parts.push(`${d.ejecutorTasks} para Ejecutor`);
+        if (d.felixTasks > 0) parts.push(`${d.felixTasks} para Felix`);
+        if (d.waitingApproval > 0) parts.push(`${d.waitingApproval} esperan aprobación`);
+        if (parts.length > 0) setDispatchMessage(parts.join(". ") + ".");
+      }
+      await refresh();
+    });
   }
 
   function handleSubmitReview() {
@@ -2315,6 +2349,13 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
         {error && (
           <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3">
             <p className="text-xs text-destructive">{error}</p>
+          </div>
+        )}
+
+        {/* Dispatch result */}
+        {dispatchMessage && (
+          <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-3">
+            <p className="text-xs text-emerald-700">{dispatchMessage}</p>
           </div>
         )}
 
