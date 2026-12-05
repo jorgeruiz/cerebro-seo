@@ -9,7 +9,7 @@
  * 5. WordPress approval guards
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
