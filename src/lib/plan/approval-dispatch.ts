@@ -18,7 +18,7 @@ import {
 export interface DispatchInput {
   planId: string;
   taskIds?: string[]; // si se omiten, despacha todas las del plan
-  approvedBy: string; // slug: "jorge" | "felix"
+  approvedBy: string; // slug del aprobador (cualquier usuario válido)
   source: "task" | "plan" | "batch";
 }
 

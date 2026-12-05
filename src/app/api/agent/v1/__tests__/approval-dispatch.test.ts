@@ -190,6 +190,46 @@ describe("Notify module", () => {
     expect(source).toContain("NOTIFY_FELIX_EMAIL");
     expect(source).toContain("dedupeKey");
   });
+
+  it("notifyTeam supports array of recipients", () => {
+    const source = readFileSync(join(ROOT, "src/lib/notify.ts"), "utf-8");
+    expect(source).toContain("Recipient[]");
+    expect(source).toContain("Array.isArray(to)");
+  });
+
+  it("stale task warnings go to Felix", () => {
+    const source = readFileSync(
+      join(ROOT, "src/server/jobs/schedulers/approval-reconciler-scheduler.ts"),
+      "utf-8"
+    );
+    // Find the stale tasks notification
+    const staleSection = source.slice(
+      source.indexOf("staleTasks.length > 0"),
+      source.indexOf("// ── 5. Expired claims")
+    );
+    expect(staleSection).toContain('to: "felix"');
+    expect(staleSection).not.toContain('to: "jorge"');
+  });
+
+  it("failure notifications go to Felix + Jorge", () => {
+    const source = readFileSync(
+      join(ROOT, "src/server/jobs/schedulers/approval-reconciler-scheduler.ts"),
+      "utf-8"
+    );
+    // Find the unnotified section
+    const failSection = source.slice(
+      source.indexOf("unnotified.length > 0")
+    );
+    expect(failSection).toContain('["felix", "jorge"]');
+  });
+
+  it("fail endpoint notifies Felix + Jorge", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/api/agent/v1/actions/[id]/fail/route.ts"),
+      "utf-8"
+    );
+    expect(source).toContain('["felix", "jorge"]');
+  });
 });
 
 // ─── Bridge module tests ────────────────────────────────────────────────────
@@ -318,10 +358,10 @@ describe("Prisma schema — new PlanTask fields", () => {
   });
 });
 
-// ─── WordPress guard tests ──────────────────────────────────────────────────
+// ─── WordPress & platform tests ─────────────────────────────────────────────
 
-describe("WordPress approval guards", () => {
-  it("tasks route exposes siteInMigration field", () => {
+describe("WordPress approval — no approver distinction", () => {
+  it("tasks route exposes siteInMigration field for MIGRACION guard", () => {
     const source = readFileSync(
       join(ROOT, "src/app/api/agent/v1/tasks/route.ts"),
       "utf-8"
@@ -337,6 +377,30 @@ describe("WordPress approval guards", () => {
     );
     expect(source).toContain("platform");
     expect(source).toContain("framework");
+  });
+
+  it("dispatch does NOT distinguish between approvedBy=jorge and approvedBy=felix", () => {
+    const source = readFileSync(
+      join(ROOT, "src/lib/plan/approval-dispatch.ts"),
+      "utf-8"
+    );
+    // No conditional logic based on who approved
+    expect(source).not.toContain('approvedBy === "jorge"');
+    expect(source).not.toContain('approvedBy === "felix"');
+    expect(source).not.toContain('approvedBy !== "jorge"');
+  });
+
+  it("any approval (felix or jorge) is sufficient for all WP action types", () => {
+    // The dispatch only checks approvedAt != null — no type-based restrictions
+    const source = readFileSync(
+      join(ROOT, "src/lib/plan/approval-dispatch.ts"),
+      "utf-8"
+    );
+    expect(source).toContain("approvedAt");
+    // No references to risk types or WP-specific approval logic
+    expect(source).not.toContain("content_edit");
+    expect(source).not.toContain("elementor_apply");
+    expect(source).not.toContain("tipos de riesgo");
   });
 });
 
@@ -534,5 +598,52 @@ describe("waitingReason — consistency", () => {
       "utf-8"
     );
     expect(source).toContain('waitingReason: "human_step"');
+  });
+});
+
+// ─── EDITOR role approval tests ─────────────────────────────────────────────
+
+describe("EDITOR role — approval and dispatch", () => {
+  it("actionApproveTask does NOT require ADMIN role", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/plan-mensual/actions.ts"),
+      "utf-8"
+    );
+    const approveTaskSection = source.slice(
+      source.indexOf("async function actionApproveTask"),
+      source.indexOf("async function actionApprovePlan")
+    );
+    // Only checks session?.user, not role
+    expect(approveTaskSection).toContain("session?.user");
+    expect(approveTaskSection).not.toContain("ADMIN");
+    expect(approveTaskSection).not.toContain("role");
+  });
+
+  it("actionApprovePlan does NOT require ADMIN role", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/plan-mensual/actions.ts"),
+      "utf-8"
+    );
+    const approvePlanSection = source.slice(
+      source.indexOf("async function actionApprovePlan"),
+      source.indexOf("async function actionApproveBatch")
+    );
+    expect(approvePlanSection).toContain("session?.user");
+    expect(approvePlanSection).not.toContain("ADMIN");
+    expect(approvePlanSection).not.toContain("role");
+  });
+
+  it("actionApprovePlan calls dispatch (activation + routing)", () => {
+    const source = readFileSync(
+      join(ROOT, "src/app/(admin)/clientes/[id]/plan-mensual/actions.ts"),
+      "utf-8"
+    );
+    const section = source.slice(
+      source.indexOf("async function actionApprovePlan"),
+      source.indexOf("async function actionApproveBatch")
+    );
+    // Dispatch is called → plan gets activated and tasks get routed
+    expect(section).toContain("dispatchApprovedTasks");
+    expect(section).toContain("dispatch");
   });
 });

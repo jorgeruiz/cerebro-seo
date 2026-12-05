@@ -197,7 +197,7 @@ async function reconcile(): Promise<ReconcileResult> {
 
     if (!DRY_RUN) {
       await notifyTeam({
-        to: "jorge",
+        to: "felix",
         title: `${staleTasks.length} acciones aprobadas sin tomar`,
         body: `Acciones aprobadas hace >${STALE_HOURS}h sin claim del Ejecutor:\n${lines.join("\n")}`,
         url: `${PLAN_URL_BASE}/clientes`,
@@ -281,7 +281,7 @@ async function reconcile(): Promise<ReconcileResult> {
     );
 
     await notifyTeam({
-      to: "jorge",
+      to: ["felix", "jorge"],
       title: `${unnotified.length} acciones requieren atención`,
       body: lines.join("\n"),
       url: `${PLAN_URL_BASE}/clientes`,

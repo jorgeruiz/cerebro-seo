@@ -114,9 +114,9 @@ async function handler(
     },
   });
 
-  // Notify Jorge about the failure
+  // Notify Felix (+ copia Jorge) about the failure
   await notifyTeam({
-    to: "jorge",
+    to: ["felix", "jorge"],
     title: `Acción fallida: ${task.title}`,
     body: `${task.plan.client.name}: "${task.title}" falló después de ${newAttempts} intento(s). Razón: ${reason}`,
     url: `${process.env.NEXTAUTH_URL ?? ""}/clientes/${task.planId}/plan-mensual`,

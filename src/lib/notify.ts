@@ -4,8 +4,10 @@
 
 import { prisma } from "@/lib/db";
 
+type Recipient = "jorge" | "felix";
+
 interface NotifyParams {
-  to: "jorge" | "felix";
+  to: Recipient | Recipient[];
   title: string;
   body: string;
   url?: string;
@@ -19,18 +21,23 @@ const EMAIL_ENV: Record<string, string> = {
 
 /**
  * Envía una notificación push via Cerebro web.
+ * Acepta un destinatario o array de destinatarios.
  * Si las variables de email no están configuradas, registra en TimelineEvent y no falla.
  */
 export async function notifyTeam(params: NotifyParams): Promise<boolean> {
   const { to, title, body, url, dedupeKey } = params;
 
-  const email = process.env[EMAIL_ENV[to]];
+  const recipients = Array.isArray(to) ? to : [to];
+  const emails = recipients
+    .map((r) => process.env[EMAIL_ENV[r]])
+    .filter((e): e is string => !!e);
+
   const baseUrl = process.env.CEREBRO_API_URL;
   const secret =
     process.env.SEO_INTERNAL_SECRET ?? process.env.CEREBRO_INTERNAL_SECRET;
 
-  // Si no hay email o no hay bridge, registra localmente
-  if (!email || !baseUrl || !secret) {
+  // Si no hay emails o no hay bridge, registra localmente
+  if (emails.length === 0 || !baseUrl || !secret) {
     await logTimelineEvent(title, body, dedupeKey);
     return false;
   }
@@ -45,7 +52,7 @@ export async function notifyTeam(params: NotifyParams): Promise<boolean> {
       body: JSON.stringify({
         titulo: title,
         cuerpo: body,
-        destinatarios: [email],
+        destinatarios: emails,
         url,
         origen: "cerebro-seo",
         tag: dedupeKey,
@@ -54,7 +61,7 @@ export async function notifyTeam(params: NotifyParams): Promise<boolean> {
     });
 
     if (!res.ok) {
-      console.error(`[notify] Push failed (${res.status}) for ${to}`);
+      console.error(`[notify] Push failed (${res.status}) for ${recipients.join(",")}`);
       await logTimelineEvent(title, body, dedupeKey);
       return false;
     }
