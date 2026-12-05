@@ -121,6 +121,7 @@ async function handlePost(
           targetKeyword: action.targetKeyword ?? null,
           targetUrl: action.url ?? null,
           status: action.requiresApproval ? "WAITING_HUMAN" : "READY",
+          waitingReason: action.requiresApproval ? "approval" : null,
           assignee: action.assignee,
           requiresApproval: action.requiresApproval,
           dataSource: action.dataSource ?? null,

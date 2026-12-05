@@ -70,6 +70,15 @@ const envSchema = z.object({
   CONSTRUCTOR_URL: z.string().url().optional(),
   CONSTRUCTOR_INTERNAL_SECRET: z.string().optional(),
 
+  // Notifications — emails para avisos del reconciliador.
+  NOTIFY_JORGE_EMAIL: z.string().email().optional(),
+  NOTIFY_FELIX_EMAIL: z.string().email().optional(),
+
+  // Approval reconciler — "false" para activar escrituras, default "true" (dry run).
+  APPROVAL_RECONCILER_DRY_RUN: z.string().optional(),
+  APPROVAL_STALE_HOURS: z.string().optional(),
+  MAX_TASK_ATTEMPTS: z.string().optional(),
+
   // Node env
   NODE_ENV: z
     .enum(["development", "production", "test"])

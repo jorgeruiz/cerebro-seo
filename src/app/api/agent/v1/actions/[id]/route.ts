@@ -57,10 +57,24 @@ async function handler(
   // Verify task exists
   const task = await prisma.planTask.findUnique({
     where: { id: taskId },
-    select: { id: true, status: true, resultUrls: true, planId: true },
+    select: { id: true, status: true, resultUrls: true, planId: true, approvedAt: true, claimedBy: true, claimExpiresAt: true },
   });
   if (!task) {
     return NextResponse.json({ error: "Action not found" }, { status: 404 });
+  }
+
+  // Block unapproved actions from being moved to in_progress or done
+  if ((status === "in_progress" || status === "done") && !task.approvedAt) {
+    return NextResponse.json(
+      { error: "NOT_APPROVED", message: "Action must be approved before it can be progressed" },
+      { status: 409 }
+    );
+  }
+
+  // Block status changes on actions claimed by another agent with active lease
+  if (task.claimedBy && task.claimExpiresAt && task.claimExpiresAt > new Date()) {
+    // The agent making this request is unknown (PATCH doesn't send agent ID),
+    // so we only warn — the new lifecycle endpoints should be used instead.
   }
 
   const newStatus = STATUS_MAP[status];

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import {
   Bot, User, CheckCircle2, XCircle, Clock, Ban, AlertTriangle,
-  ExternalLink, ChevronDown, ChevronRight, Loader2,
+  ExternalLink, ChevronDown, ChevronRight, Loader2, ShieldCheck, Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
@@ -107,6 +107,22 @@ function ActionRow({
         )}>
           {task.title}
         </span>
+
+        {/* Approved badge */}
+        {task.approvedBy && (
+          <span className="shrink-0 font-mono text-[0.5rem] text-emerald-600 bg-emerald-500/10 border border-emerald-500/30 rounded px-1 py-0.5 flex items-center gap-0.5">
+            <ShieldCheck className="h-2.5 w-2.5" />
+            {task.approvedBy}
+          </span>
+        )}
+
+        {/* Claimed badge */}
+        {task.claimedBy && (
+          <span className="shrink-0 font-mono text-[0.5rem] text-blue-600 bg-blue-500/10 border border-blue-500/30 rounded px-1 py-0.5 flex items-center gap-0.5">
+            <Zap className="h-2.5 w-2.5" />
+            {task.claimedBy}
+          </span>
+        )}
 
         {/* Action type badge */}
         {task.actionType && (
