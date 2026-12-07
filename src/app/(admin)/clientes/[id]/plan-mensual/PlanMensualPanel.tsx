@@ -2092,12 +2092,62 @@ function EmptyState({ clientId }: { clientId: string }) {
 
 // ─── Right Panel: Chat + Terminal toggle ─────────────────────────────────
 
-function RightPanel({ clientId, plan }: { clientId: string; plan: PlanFullView | null }) {
+const PANEL_STORAGE_KEY = "cerebro-seo:right-panel-open";
+
+function RightPanel({ clientId, plan, askTaskId, onClearTask }: {
+  clientId: string;
+  plan: PlanFullView | null;
+  askTaskId?: string | null;
+  onClearTask?: () => void;
+}) {
   const [tab, setTab] = useState<"chat" | "terminal">("chat");
+  const [collapsed, setCollapsed] = useState(() => {
+    // Default: collapsed on < xl screens
+    try {
+      const stored = localStorage.getItem(PANEL_STORAGE_KEY);
+      if (stored !== null) return stored === "false";
+      return typeof window !== "undefined" && window.innerWidth < 1280;
+    } catch { return true; }
+  });
+
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try { localStorage.setItem(PANEL_STORAGE_KEY, String(!next)); } catch {}
+  };
+
+  // Open panel when task is requested
+  useEffect(() => {
+    if (askTaskId) {
+      setCollapsed(false);
+      setTab("chat");
+    }
+  }, [askTaskId]);
+
+  if (collapsed) {
+    return (
+      <div className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-3 pt-2 border-l border-border">
+        <button
+          onClick={() => { setTab("chat"); toggleCollapsed(); }}
+          className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          title="Abrir Chat"
+        >
+          <Bot className="h-4 w-4" />
+        </button>
+        <button
+          onClick={() => { setTab("terminal"); toggleCollapsed(); }}
+          className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          title="Abrir Terminal"
+        >
+          <Terminal className="h-4 w-4" />
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <div className="hidden xl:flex w-96 shrink-0 flex-col">
-      {/* Tab selector */}
+    <div className="hidden lg:flex w-96 shrink-0 flex-col">
+      {/* Tab selector + collapse button */}
       <div className="flex border-b border-border mb-2">
         <button
           onClick={() => setTab("chat")}
@@ -2121,10 +2171,17 @@ function RightPanel({ clientId, plan }: { clientId: string; plan: PlanFullView |
         >
           Terminal
         </button>
+        <button
+          onClick={toggleCollapsed}
+          className="px-2 text-muted-foreground hover:text-foreground transition-colors"
+          title="Colapsar panel"
+        >
+          <ChevronRight className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {tab === "chat" ? (
-        <AgentChatPanel clientId={clientId} />
+        <AgentChatPanel clientId={clientId} taskId={askTaskId} onClose={() => { if (onClearTask) onClearTask(); }} />
       ) : (
         <TerminalPanel
           planId={plan?.id ?? ""}
@@ -2151,6 +2208,7 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
   const [error, setError] = useState<string | null>(null);
   const [dispatchMessage, setDispatchMessage] = useState<string | null>(null);
   const [mergeWarnings, setMergeWarnings] = useState<string[]>([]);
+  const [askAgentTaskId, setAskAgentTaskId] = useState<string | null>(null);
 
   // Refresh data
   const refresh = useCallback(async (month?: string) => {
@@ -2455,7 +2513,7 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
       </div>
 
       {/* Right column — Chat / Terminal */}
-      <RightPanel clientId={clientId} plan={plan} />
+      <RightPanel clientId={clientId} plan={plan} askTaskId={askAgentTaskId} onClearTask={() => setAskAgentTaskId(null)} />
     </div>
   );
 }

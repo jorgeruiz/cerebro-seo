@@ -186,8 +186,14 @@ export async function syncClientsFromNotion(
 
     const newPlatform = frameworkToPlatform(nc.framework, repo);
     if (newPlatform && site.platform !== newPlatform) {
-      siteData.platform = newPlatform;
-      siteData.platformDetectedAt = new Date();
+      // Never let a weaker signal (OTRO) overwrite a stronger one (NEXTJS, WORDPRESS, MIGRACION)
+      const strong = ["NEXTJS", "WORDPRESS", "MIGRACION"] as const;
+      const currentIsStrong = site.platform && strong.includes(site.platform as typeof strong[number]);
+      const newIsWeak = newPlatform === "OTRO";
+      if (!(currentIsStrong && newIsWeak)) {
+        siteData.platform = newPlatform;
+        siteData.platformDetectedAt = new Date();
+      }
     }
 
     const url = siteUrlFor(nc);

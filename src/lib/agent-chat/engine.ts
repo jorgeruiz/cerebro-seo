@@ -28,6 +28,9 @@ interface EngineOpts {
   siteDomain: string | null;
   planId: string | null;
   userMessage: string;
+  mode: "changes" | "advisor";
+  platform: string | null;
+  framework: string | null;
 }
 
 export function handleAgentMessage(opts: EngineOpts): ReadableStream<Uint8Array> {
@@ -64,6 +67,9 @@ async function runEngine(
     siteDomain,
     planId,
     userMessage,
+    mode,
+    platform,
+    framework,
   } = opts;
 
   // Check token budget
@@ -155,13 +161,16 @@ async function runEngine(
     siteDomain,
     seoPlanSummary,
     keywordsSummary,
+    mode,
+    platform,
+    framework,
   });
 
   const system: Anthropic.MessageCreateParams["system"] = [
     { type: "text", text: systemText, cache_control: { type: "ephemeral" } },
   ];
 
-  const tools = getToolDefinitions();
+  const tools = getToolDefinitions(mode);
 
   const toolCtx: ToolContext = {
     notionClientId,

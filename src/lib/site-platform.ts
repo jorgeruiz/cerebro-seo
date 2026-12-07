@@ -10,6 +10,46 @@
  */
 
 import type { SitePlatform } from "@prisma/client";
+import { prisma } from "@/lib/db";
+
+export type AgentMode = "changes" | "advisor";
+
+export interface ResolvedAgentSite {
+  site: { id: string; url: string; platform: SitePlatform | null; framework: string | null; githubRepo: string | null };
+  mode: AgentMode;
+  reason: string;
+}
+
+/**
+ * Resuelve qué sitio usar para el agente de un cliente.
+ * - Si hay varios sites, prioriza el que tenga githubRepo.
+ * - Es "changes" si es Next.js editable (platform NEXTJS, o githubRepo + framework nextjs y no MIGRACION).
+ * - Es "advisor" para WordPress, MIGRACION, OTRO, o sin repo.
+ */
+export async function resolveAgentSite(clientId: string): Promise<ResolvedAgentSite | null> {
+  const sites = await prisma.site.findMany({
+    where: { clientId },
+    select: { id: true, url: true, platform: true, framework: true, githubRepo: true },
+    orderBy: { id: "asc" },
+  });
+
+  if (sites.length === 0) return null;
+
+  // Priorizar sitio con githubRepo
+  const site = sites.find((s) => s.githubRepo) ?? sites[0];
+
+  const isNextjsEditable =
+    site.platform === "NEXTJS" ||
+    (site.githubRepo && site.framework === "nextjs" && site.platform !== "MIGRACION");
+
+  if (isNextjsEditable && site.githubRepo) {
+    return { site, mode: "changes", reason: "Next.js con repo GitHub" };
+  }
+
+  // Advisor mode
+  const platformLabel = site.platform ?? "desconocida";
+  return { site, mode: "advisor", reason: `Plataforma ${platformLabel} — modo asesor` };
+}
 
 export interface PlatformDetectionResult {
   platform: SitePlatform;
@@ -65,9 +105,17 @@ export async function detectPlatform(
     platform = "NEXTJS";
     confidence = "medium";
   } else {
-    // Sin señales claras
-    platform = "OTRO";
-    confidence = "low";
+    // Sin señales claras de producción — fall back to framework/repo
+    if (framework === "nextjs" || hasRepo) {
+      // Framework o repo indica Next.js, pero producción no muestra señales.
+      // Podría ser un sitio nuevo sin deploy, o CDN que oculta señales.
+      // No asignar OTRO — confiar en el framework declarado.
+      platform = "NEXTJS";
+      confidence = "low";
+    } else {
+      platform = "OTRO";
+      confidence = "low";
+    }
   }
 
   return {
