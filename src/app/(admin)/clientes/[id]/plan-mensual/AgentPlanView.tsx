@@ -1,28 +1,78 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect, useRef } from "react";
 import {
   Bot, User, CheckCircle2, XCircle, Clock, Ban, AlertTriangle,
-  ExternalLink, ChevronDown, ChevronRight, Loader2, ShieldCheck, Zap,
+  ExternalLink, ChevronDown, ChevronRight, Loader2, ShieldCheck,
+  RefreshCw, Inbox, FileText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { actionAgentTaskStatus, type PlanFullView, type PlanTaskFullView } from "./actions";
 
-// ─── Status config ──────────────────────────────────────────────────────────
+// ─── Status label helper ────────────────────────────────────────────────────
 
-const AGENT_STATUS: Record<string, { label: string; icon: React.ElementType; color: string }> = {
-  READY:         { label: "Pendiente",        icon: Clock,          color: "text-muted-foreground" },
-  PLANNING:      { label: "Pendiente",        icon: Clock,          color: "text-muted-foreground" },
-  RUNNING:       { label: "En progreso",      icon: Loader2,        color: "text-ds-blue" },
-  WAITING_HUMAN: { label: "Esperando aprobación", icon: AlertTriangle, color: "text-orange-500" },
-  BLOCKED:       { label: "Bloqueada",        icon: XCircle,        color: "text-orange-500" },
-  DONE:          { label: "Completada",       icon: CheckCircle2,   color: "text-emerald-500" },
-  VOIDED:        { label: "Saltada",          icon: Ban,            color: "text-muted-foreground" },
-  FAILED:        { label: "Error",            icon: XCircle,        color: "text-destructive" },
-  NEEDS_DEFINITION: { label: "Pendiente",     icon: Clock,          color: "text-muted-foreground" },
-  NEEDS_INPUT:   { label: "Pendiente",        icon: Clock,          color: "text-muted-foreground" },
-};
+const STALE_HOURS = 4;
+
+export function getTaskStatusLabel(task: PlanTaskFullView): {
+  label: string;
+  icon: React.ElementType;
+  color: string;
+  detail?: string;
+} {
+  const isClosed = task.status === "DONE" || task.status === "VOIDED";
+  const isEjecutor = task.assignee !== "felix";
+  const isFelix = task.assignee === "felix";
+
+  if (isClosed) {
+    if (task.status === "DONE") return { label: "Completada", icon: CheckCircle2, color: "text-emerald-500" };
+    return { label: "Saltada", icon: Ban, color: "text-muted-foreground" };
+  }
+  if (task.status === "FAILED") return { label: "Error", icon: XCircle, color: "text-destructive" };
+  if (task.status === "BLOCKED") return { label: "Bloqueada", icon: XCircle, color: "text-orange-500" };
+
+  // WAITING_HUMAN with approval
+  if (task.status === "WAITING_HUMAN" && task.approvedAt) {
+    return { label: "Aprobada, por despachar", icon: Clock, color: "text-amber-500" };
+  }
+  if (task.status === "WAITING_HUMAN") {
+    return { label: "Esperando aprobación", icon: AlertTriangle, color: "text-orange-500" };
+  }
+
+  // RUNNING with claim
+  if (task.status === "RUNNING" && task.claimedBy) {
+    const since = task.claimedAt ? new Date(task.claimedAt).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", timeZone: "America/Monterrey" }) : "";
+    const detail = task.attempts > 1 ? `(intento ${task.attempts})` : "";
+    return {
+      label: `Tomada por ${task.claimedBy}`,
+      icon: Loader2,
+      color: "text-ds-blue",
+      detail: `desde ${since} ${detail}`.trim(),
+    };
+  }
+  if (task.status === "RUNNING") {
+    return { label: "En progreso", icon: Loader2, color: "text-ds-blue" };
+  }
+
+  // READY + approved
+  if (task.status === "READY" && task.approvedAt) {
+    if (isFelix) {
+      if (task.notionTaskUrl) return { label: "En Notion", icon: FileText, color: "text-purple-500" };
+      return { label: "Falta fila en Notion", icon: AlertTriangle, color: "text-amber-500" };
+    }
+    if (isEjecutor && !task.claimedBy) {
+      const hours = task.approvedAt ? (Date.now() - new Date(task.approvedAt).getTime()) / 3600000 : 0;
+      if (hours > STALE_HOURS) {
+        return { label: "En cola del Ejecutor", icon: Inbox, color: "text-amber-500", detail: `sin tomar hace ${Math.round(hours)} h` };
+      }
+      return { label: "En cola del Ejecutor", icon: Inbox, color: "text-ds-blue" };
+    }
+  }
+
+  // Default
+  if (task.status === "READY") return { label: "Pendiente", icon: Clock, color: "text-muted-foreground" };
+  return { label: "Pendiente", icon: Clock, color: "text-muted-foreground" };
+}
 
 // ─── Progress helpers ───────────────────────────────────────────────────────
 
@@ -50,17 +100,20 @@ function ProgressBar({ percent }: { percent: number }) {
 function ActionRow({
   task,
   onStatusChange,
+  onApproveTask,
   isActing,
 }: {
   task: PlanTaskFullView;
   onStatusChange: (taskId: string, status: "done" | "blocked" | "skipped", note: string) => void;
+  onApproveTask: (taskId: string) => void;
   isActing: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const isClosed = task.status === "DONE" || task.status === "VOIDED";
-  const statusInfo = AGENT_STATUS[task.status] ?? AGENT_STATUS.READY;
+  const statusInfo = getTaskStatusLabel(task);
   const StatusIcon = statusInfo.icon;
   const isFelix = task.assignee === "felix";
+  const canApprove = !task.approvedAt && !isClosed;
 
   return (
     <div className={cn(
@@ -68,7 +121,7 @@ function ActionRow({
       isClosed ? "bg-muted/30 border-border/50" : "bg-card border-border",
     )}>
       {/* Header */}
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="flex items-center gap-2 px-3 py-2.5">
         <button onClick={() => setExpanded(!expanded)} className="shrink-0 text-muted-foreground hover:text-foreground">
           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </button>
@@ -99,6 +152,9 @@ function ActionRow({
           <StatusIcon className={cn("h-3 w-3", task.status === "RUNNING" && "animate-spin")} />
           {statusInfo.label}
         </span>
+        {statusInfo.detail && (
+          <span className="shrink-0 font-mono text-[0.5rem] text-muted-foreground">{statusInfo.detail}</span>
+        )}
 
         {/* Title */}
         <span className={cn(
@@ -108,6 +164,17 @@ function ActionRow({
           {task.title}
         </span>
 
+        {/* Approve button (inline, visible without expanding) */}
+        {canApprove && (
+          <button
+            disabled={isActing}
+            onClick={(e) => { e.stopPropagation(); onApproveTask(task.id); }}
+            className={cn(buttonVariants({ variant: "outline-mono", size: "sm" }), "gap-1 text-emerald-600 h-6 px-2 text-[0.6rem]")}
+          >
+            <ShieldCheck className="h-2.5 w-2.5" /> Aprobar
+          </button>
+        )}
+
         {/* Approved badge */}
         {task.approvedBy && (
           <span className="shrink-0 font-mono text-[0.5rem] text-emerald-600 bg-emerald-500/10 border border-emerald-500/30 rounded px-1 py-0.5 flex items-center gap-0.5">
@@ -116,12 +183,11 @@ function ActionRow({
           </span>
         )}
 
-        {/* Claimed badge */}
-        {task.claimedBy && (
-          <span className="shrink-0 font-mono text-[0.5rem] text-blue-600 bg-blue-500/10 border border-blue-500/30 rounded px-1 py-0.5 flex items-center gap-0.5">
-            <Zap className="h-2.5 w-2.5" />
-            {task.claimedBy}
-          </span>
+        {/* Notion link for Felix */}
+        {isFelix && task.notionTaskUrl && (
+          <a href={task.notionTaskUrl} target="_blank" rel="noopener noreferrer" className="shrink-0 text-purple-500 hover:text-purple-400">
+            <FileText className="h-3 w-3" />
+          </a>
         )}
 
         {/* Action type badge */}
@@ -169,7 +235,6 @@ function ActionRow({
             </div>
           )}
 
-          {/* Data source */}
           {task.dataSource && (
             <div>
               <p className="font-mono text-[0.55rem] text-muted-foreground mb-0.5">Fuente</p>
@@ -177,7 +242,6 @@ function ActionRow({
             </div>
           )}
 
-          {/* Target keyword */}
           {task.targetKeyword && (
             <div>
               <p className="font-mono text-[0.55rem] text-muted-foreground mb-0.5">Keyword objetivo</p>
@@ -185,7 +249,6 @@ function ActionRow({
             </div>
           )}
 
-          {/* Note */}
           {(task.statusNote || task.blockedReason || task.voidReason) && (
             <div>
               <p className="font-mono text-[0.55rem] text-muted-foreground mb-0.5">Nota</p>
@@ -201,7 +264,6 @@ function ActionRow({
           {/* Action buttons — only for open tasks */}
           {!isClosed && (
             <div className="flex items-center gap-2 pt-1">
-              {/* Done button (available for felix tasks from UI) */}
               {isFelix && task.status !== "RUNNING" && (
                 <button
                   disabled={isActing}
@@ -223,7 +285,6 @@ function ActionRow({
                   <XCircle className="h-3 w-3" /> Bloqueada
                 </button>
               )}
-              {/* Skip button — available for ALL tasks */}
               <button
                 disabled={isActing}
                 onClick={() => {
@@ -247,20 +308,49 @@ function ActionRow({
 export function AgentPlanView({
   plan,
   onRefresh,
+  onApproveTask,
+  onApprovePlan,
+  onRedispatch,
+  dispatchMessage,
 }: {
   plan: PlanFullView;
   onRefresh: () => void;
+  onApproveTask: (taskId: string) => void;
+  onApprovePlan: () => void;
+  onRedispatch: () => void;
+  dispatchMessage: string | null;
 }) {
   const [isActing, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Auto-refresh every 30s while there's active work
+  const hasActive = plan.tasks.some((t) => t.status === "READY" || t.status === "RUNNING");
+  useEffect(() => {
+    if (intervalRef.current) clearInterval(intervalRef.current);
+    if (hasActive) {
+      intervalRef.current = setInterval(() => onRefresh(), 30_000);
+    }
+    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
+  }, [hasActive, onRefresh]);
 
   const progress = planProgress(plan.tasks);
   const total = plan.tasks.length;
   const done = plan.tasks.filter((t) => t.status === "DONE").length;
   const skipped = plan.tasks.filter((t) => t.status === "VOIDED").length;
   const blocked = plan.tasks.filter((t) => t.status === "BLOCKED").length;
-  const waitingApproval = plan.tasks.filter((t) => t.status === "WAITING_HUMAN").length;
-  const humanWork = plan.tasks.filter((t) => t.assignee === "felix").length;
+  const unapproved = plan.tasks.filter((t) => !t.approvedAt && t.status !== "DONE" && t.status !== "VOIDED").length;
+
+  // Summary counts
+  const ejecutorInQueue = plan.tasks.filter((t) => t.status === "READY" && t.approvedAt && (t.assignee ?? "ejecutor") === "ejecutor" && !t.claimedBy).length;
+  const claimed = plan.tasks.filter((t) => t.claimedBy && (t.status === "RUNNING" || t.status === "READY")).length;
+  const felixInNotion = plan.tasks.filter((t) => t.assignee === "felix" && t.notionTaskUrl).length;
+
+  // Show redispatch button when there are stuck tasks
+  const needsRedispatch =
+    plan.tasks.some((t) => t.approvedAt && t.status === "WAITING_HUMAN") ||
+    (plan.status === "PLANNING" && plan.approvedAt) ||
+    plan.tasks.some((t) => t.status === "READY" && t.approvedAt && (t.assignee ?? "ejecutor") === "ejecutor" && !t.dispatchedAt);
 
   function handleStatusChange(taskId: string, status: "done" | "blocked" | "skipped", note: string) {
     setError(null);
@@ -290,6 +380,28 @@ export function AgentPlanView({
             Creado: {new Date(plan.createdAt).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" })}
           </span>
         )}
+
+        {/* Action buttons in header */}
+        <div className="ml-auto flex items-center gap-2">
+          {unapproved > 0 && (
+            <button
+              onClick={onApprovePlan}
+              disabled={isActing}
+              className={cn(buttonVariants({ variant: "default", size: "sm" }), "gap-1.5 bg-emerald-600 hover:bg-emerald-700 h-7 text-xs")}
+            >
+              <ShieldCheck className="h-3 w-3" /> Aprobar plan ({unapproved})
+            </button>
+          )}
+          {needsRedispatch && (
+            <button
+              onClick={onRedispatch}
+              disabled={isActing}
+              className={cn(buttonVariants({ variant: "outline-mono", size: "sm" }), "gap-1.5 h-7 text-xs")}
+            >
+              <RefreshCw className="h-3 w-3" /> Re-despachar
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Summary */}
@@ -316,10 +428,19 @@ export function AgentPlanView({
           <span className="text-emerald-500">{done} completadas</span>
           {skipped > 0 && <span>{skipped} saltadas</span>}
           {blocked > 0 && <span className="text-orange-500">{blocked} bloqueadas</span>}
-          {waitingApproval > 0 && <span className="text-amber-500">{waitingApproval} esperan aprobación</span>}
-          <span className="text-purple-500">{humanWork} trabajo Felix</span>
+          {ejecutorInQueue > 0 && <span className="text-ds-blue">{ejecutorInQueue} en cola del Ejecutor</span>}
+          {claimed > 0 && <span className="text-ds-blue">{claimed} tomadas</span>}
+          {felixInNotion > 0 && <span className="text-purple-500">{felixInNotion} en Notion (Felix)</span>}
+          {unapproved > 0 && <span className="text-amber-500">{unapproved} por aprobar</span>}
         </div>
       </div>
+
+      {/* Dispatch message */}
+      {dispatchMessage && (
+        <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-3">
+          <p className="text-xs text-emerald-700">{dispatchMessage}</p>
+        </div>
+      )}
 
       {error && (
         <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3">
@@ -334,6 +455,7 @@ export function AgentPlanView({
             key={task.id}
             task={task}
             onStatusChange={handleStatusChange}
+            onApproveTask={onApproveTask}
             isActing={isActing}
           />
         ))}

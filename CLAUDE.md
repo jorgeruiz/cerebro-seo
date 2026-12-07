@@ -297,6 +297,27 @@ Si necesitas mostrar una URL de webhook de ejemplo, usa `<EASYPANEL_DEPLOY_WEB>`
 
 ---
 
+## Despliegue
+
+### GitHub Actions (automático al pushear a main)
+El workflow `.github/workflows/deploy.yml` dispara Easypanel vía webhook. Requiere dos secrets en GitHub:
+- `EASYPANEL_DEPLOY_WEB` — webhook URL del servicio cerebro-seo
+- `EASYPANEL_DEPLOY_WORKER` — webhook URL del servicio cerebro-seo-worker
+
+Si los secrets no están configurados, el workflow falla con mensaje claro. Para configurarlos: GitHub repo → Settings → Secrets and variables → Actions.
+
+### Despliegue manual (alternativa)
+En Easypanel (http://76.13.121.6:3000), ir al servicio y pulsar "Deploy" manualmente.
+
+### Reconciliador de aprobaciones
+En el servicio **worker** de Easypanel, la variable `APPROVAL_RECONCILER_DRY_RUN` controla si el reconciliador aplica correcciones:
+- `true` (default): solo cuenta y loguea, no escribe en BD.
+- `false`: activa las correcciones (mover tareas stuck, crear filas Notion, avisos).
+
+Para activar: cambiar a `APPROVAL_RECONCILER_DRY_RUN=false` en las env vars del servicio worker y redesplegar.
+
+---
+
 ## Comandos útiles
 
 ```bash

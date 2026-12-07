@@ -604,7 +604,7 @@ describe("waitingReason — consistency", () => {
 // ─── EDITOR role approval tests ─────────────────────────────────────────────
 
 describe("EDITOR role — approval and dispatch", () => {
-  it("actionApproveTask does NOT require ADMIN role", () => {
+  it("actionApproveTask uses requireStaff (not ADMIN-only)", () => {
     const source = readFileSync(
       join(ROOT, "src/app/(admin)/clientes/[id]/plan-mensual/actions.ts"),
       "utf-8"
@@ -613,24 +613,19 @@ describe("EDITOR role — approval and dispatch", () => {
       source.indexOf("async function actionApproveTask"),
       source.indexOf("async function actionApprovePlan")
     );
-    // Only checks session?.user, not role
-    expect(approveTaskSection).toContain("session?.user");
-    expect(approveTaskSection).not.toContain("ADMIN");
-    expect(approveTaskSection).not.toContain("role");
+    expect(approveTaskSection).toContain("requireStaff()");
   });
 
-  it("actionApprovePlan does NOT require ADMIN role", () => {
+  it("actionApprovePlan uses requireStaff (not ADMIN-only)", () => {
     const source = readFileSync(
       join(ROOT, "src/app/(admin)/clientes/[id]/plan-mensual/actions.ts"),
       "utf-8"
     );
     const approvePlanSection = source.slice(
       source.indexOf("async function actionApprovePlan"),
-      source.indexOf("async function actionApproveBatch")
+      source.indexOf("async function actionRedispatchPlan")
     );
-    expect(approvePlanSection).toContain("session?.user");
-    expect(approvePlanSection).not.toContain("ADMIN");
-    expect(approvePlanSection).not.toContain("role");
+    expect(approvePlanSection).toContain("requireStaff()");
   });
 
   it("actionApprovePlan calls dispatch (activation + routing)", () => {
