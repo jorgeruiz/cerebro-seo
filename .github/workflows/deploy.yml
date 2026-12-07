@@ -14,13 +14,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Deploy web (cerebro-seo)
+        env:
+          URL: ${{ secrets.EASYPANEL_DEPLOY_WEB }}
         run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.EASYPANEL_DEPLOY_WEB }}")
+          [ -n "$URL" ] || { echo "::error::Secret EASYPANEL_DEPLOY_WEB vacío — configurar en GitHub repo Settings → Secrets"; exit 1; }
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL")
           echo "web deploy HTTP $STATUS"
           [ "$STATUS" = "200" ] || exit 1
 
       - name: Deploy worker (cerebro-seo-worker)
+        env:
+          URL: ${{ secrets.EASYPANEL_DEPLOY_WORKER }}
         run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.EASYPANEL_DEPLOY_WORKER }}")
+          [ -n "$URL" ] || { echo "::error::Secret EASYPANEL_DEPLOY_WORKER vacío — configurar en GitHub repo Settings → Secrets"; exit 1; }
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL")
           echo "worker deploy HTTP $STATUS"
           [ "$STATUS" = "200" ] || exit 1

@@ -75,6 +75,11 @@ export interface PlanTaskFullView {
   approvedAt: string | null;
   claimedBy: string | null;
   claimedAt: string | null;
+  claimExpiresAt: string | null;
+  attempts: number;
+  dispatchedAt: string | null;
+  notionTaskUrl: string | null;
+  waitingReason: string | null;
   steps: PlanStepView[];
   runs: TaskRunView[];
 }
@@ -227,6 +232,11 @@ export async function getPlanData(
       approvedAt: t.approvedAt?.toISOString() ?? null,
       claimedBy: t.claimedBy ?? null,
       claimedAt: t.claimedAt?.toISOString() ?? null,
+      claimExpiresAt: t.claimExpiresAt?.toISOString() ?? null,
+      attempts: t.attempts,
+      dispatchedAt: t.dispatchedAt?.toISOString() ?? null,
+      notionTaskUrl: t.notionTaskUrl ?? null,
+      waitingReason: t.waitingReason ?? null,
       steps: t.steps.map((s) => ({
         id: s.id,
         order: s.order,
@@ -1777,24 +1787,35 @@ export async function actionAgentTaskStatus(
   return { ok: true };
 }
 
+// ─── Approval helpers ────────────────────────────────────────────────────────
+
+/** Verifica que el usuario sea staff (ADMIN o EDITOR). Rechaza CLIENT y sin sesión. */
+async function requireStaff(): Promise<{ ok: true; slug: string } | { ok: false; error: string }> {
+  const session = await getSession();
+  if (!session?.user) return { ok: false, error: "No autenticado." };
+  const role = (session.user as { role?: string }).role;
+  if (role === "CLIENT") return { ok: false, error: "Sin permisos para aprobar." };
+  return { ok: true, slug: emailToSlug(session.user.email) };
+}
+
 // ─── Approval actions ────────────────────────────────────────────────────────
 
 export interface ApprovalResult {
   ok: boolean;
   error?: string;
   approved?: number;
+  alreadyApproved?: boolean;
   dispatch?: DispatchResult;
 }
 
-/** Approve a single task for execution */
+/** Approve a single task for execution (or re-dispatch if already approved) */
 export async function actionApproveTask(
   taskId: string
 ): Promise<ApprovalResult> {
   "use server";
-  const session = await getSession();
-  if (!session?.user) return { ok: false, error: "No autenticado." };
+  const auth = await requireStaff();
+  if (!auth.ok) return { ok: false, error: auth.error };
 
-  const slug = emailToSlug(session.user.email);
   const now = new Date();
 
   const task = await prisma.planTask.findUnique({
@@ -1802,22 +1823,24 @@ export async function actionApproveTask(
     select: { id: true, planId: true, approvedAt: true },
   });
   if (!task) return { ok: false, error: "Tarea no encontrada." };
-  if (task.approvedAt) return { ok: true, approved: 0 }; // already approved
 
-  await prisma.planTask.update({
-    where: { id: taskId },
-    data: { approvedBy: slug, approvedAt: now },
-  });
+  const alreadyApproved = !!task.approvedAt;
+  if (!alreadyApproved) {
+    await prisma.planTask.update({
+      where: { id: taskId },
+      data: { approvedBy: auth.slug, approvedAt: now },
+    });
+  }
 
-  // Dispatch: activar plan + enrutar tarea
+  // Always dispatch (idempotent) — this unblocks tasks stuck before dispatch existed
   const dispatch = await dispatchApprovedTasks({
     planId: task.planId,
     taskIds: [taskId],
-    approvedBy: slug,
+    approvedBy: auth.slug,
     source: "task",
   });
 
-  return { ok: true, approved: 1, dispatch };
+  return { ok: true, approved: alreadyApproved ? 0 : 1, alreadyApproved, dispatch };
 }
 
 /** Approve all unapproved tasks in a plan + mark plan itself as approved */
@@ -1825,11 +1848,48 @@ export async function actionApprovePlan(
   planId: string
 ): Promise<ApprovalResult> {
   "use server";
-  const session = await getSession();
-  if (!session?.user) return { ok: false, error: "No autenticado." };
+  const auth = await requireStaff();
+  if (!auth.ok) return { ok: false, error: auth.error };
 
-  const slug = emailToSlug(session.user.email);
   const now = new Date();
+
+  const plan = await prisma.monthlyPlan.findUnique({
+    where: { id: planId },
+    select: { id: true, approvedAt: true },
+  });
+  if (!plan) return { ok: false, error: "Plan no encontrado." };
+
+  // Only approve tasks that don't have approvedAt yet
+  const { count } = await prisma.planTask.updateMany({
+    where: { planId, approvedAt: null },
+    data: { approvedBy: auth.slug, approvedAt: now },
+  });
+
+  // Don't overwrite plan-level approval if it already exists
+  if (!plan.approvedAt) {
+    await prisma.monthlyPlan.update({
+      where: { id: planId },
+      data: { approvedBy: auth.slug, approvedAt: now },
+    });
+  }
+
+  // Always dispatch (idempotent)
+  const dispatch = await dispatchApprovedTasks({
+    planId,
+    approvedBy: auth.slug,
+    source: "plan",
+  });
+
+  return { ok: true, approved: count, dispatch };
+}
+
+/** Re-dispatch an already-approved plan without changing approvals */
+export async function actionRedispatchPlan(
+  planId: string
+): Promise<ApprovalResult> {
+  "use server";
+  const auth = await requireStaff();
+  if (!auth.ok) return { ok: false, error: auth.error };
 
   const plan = await prisma.monthlyPlan.findUnique({
     where: { id: planId },
@@ -1837,24 +1897,13 @@ export async function actionApprovePlan(
   });
   if (!plan) return { ok: false, error: "Plan no encontrado." };
 
-  const { count } = await prisma.planTask.updateMany({
-    where: { planId, approvedAt: null },
-    data: { approvedBy: slug, approvedAt: now },
-  });
-
-  await prisma.monthlyPlan.update({
-    where: { id: planId },
-    data: { approvedBy: slug, approvedAt: now },
-  });
-
-  // Dispatch: activar plan + enrutar todas las tareas
   const dispatch = await dispatchApprovedTasks({
     planId,
-    approvedBy: slug,
+    approvedBy: auth.slug,
     source: "plan",
   });
 
-  return { ok: true, approved: count, dispatch };
+  return { ok: true, approved: 0, dispatch };
 }
 
 /** Batch-approve multiple plans (and all their tasks) */
@@ -1862,13 +1911,13 @@ export async function actionApproveBatch(
   planIds: string[]
 ): Promise<ApprovalResult> {
   "use server";
-  const session = await getSession();
-  if (!session?.user) return { ok: false, error: "No autenticado." };
+  const auth = await requireStaff();
+  if (!auth.ok) return { ok: false, error: auth.error };
 
   if (planIds.length === 0) return { ok: false, error: "No se seleccionaron planes." };
   if (planIds.length > 50) return { ok: false, error: "Máximo 50 planes por lote." };
 
-  const slug = emailToSlug(session.user.email);
+  const slug = auth.slug;
   const now = new Date();
 
   // Verify all plans exist
@@ -1919,6 +1968,7 @@ export async function actionApproveBatch(
       felixNotionCreated: 0,
       felixNotionFailed: 0,
       waitingApproval: 0,
+      alreadyDispatched: 0,
       errors: allErrors,
     },
   };

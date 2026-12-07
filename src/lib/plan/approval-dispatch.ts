@@ -30,6 +30,7 @@ export interface DispatchResult {
   felixNotionCreated: number;
   felixNotionFailed: number;
   waitingApproval: number;
+  alreadyDispatched: number;
   errors: string[];
 }
 
@@ -51,6 +52,7 @@ export async function dispatchApprovedTasks(
     felixNotionCreated: 0,
     felixNotionFailed: 0,
     waitingApproval: 0,
+    alreadyDispatched: 0,
     errors: [],
   };
 
@@ -144,6 +146,8 @@ export async function dispatchApprovedTasks(
         where: { id: task.id },
         data: { dispatchedAt: now },
       });
+    } else if (task.status === "READY" && task.approvedAt && task.dispatchedAt) {
+      result.alreadyDispatched++;
     }
   }
 

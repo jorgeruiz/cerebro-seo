@@ -34,6 +34,7 @@ import {
   actionSetManualTask,
   actionApproveTask,
   actionApprovePlan,
+  actionRedispatchPlan,
   type PlanFullView,
   type PreflightCheck,
   type PlanTaskFullView,
@@ -2268,6 +2269,30 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
     });
   }
 
+  function handleRedispatch() {
+    if (!plan) return;
+    setError(null);
+    setDispatchMessage(null);
+    startTransition(async () => {
+      const result = await actionRedispatchPlan(plan.id);
+      if (!result.ok && result.error) {
+        setError(result.error);
+      } else if (result.dispatch) {
+        const d = result.dispatch;
+        const parts: string[] = [];
+        if (d.planActivated) parts.push("Plan activado");
+        if (d.tasksMovedToReady > 0) parts.push(`${d.tasksMovedToReady} movidas a listas`);
+        if (d.ejecutorTasks > 0) parts.push(`${d.ejecutorTasks} para Ejecutor`);
+        if (d.felixTasks > 0) parts.push(`${d.felixTasks} para Felix`);
+        if (d.felixNotionCreated > 0) parts.push(`${d.felixNotionCreated} filas Notion creadas`);
+        if (d.alreadyDispatched > 0) parts.push(`${d.alreadyDispatched} ya despachadas`);
+        if (parts.length > 0) setDispatchMessage(parts.join(". ") + ".");
+        else setDispatchMessage("Sin cambios pendientes.");
+      }
+      await refresh();
+    });
+  }
+
   function handleSubmitReview() {
     if (!plan) return;
     handleAction(() => actionSubmitForReview(plan.id));
@@ -2321,7 +2346,7 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
                 <span className="font-mono text-[0.6rem] text-ds-blue">En vivo</span>
               </>
             )}
-            {plan && !plan.approvedBy && !["PUBLISHED", "ARCHIVED"].includes(plan.status) &&
+            {plan && plan.source !== "agent" && !["PUBLISHED", "ARCHIVED"].includes(plan.status) &&
               plan.tasks.some((t) => !t.approvedBy && t.status !== "DONE" && t.status !== "VOIDED") && (
               <button
                 onClick={handleApprovePlan}
@@ -2372,7 +2397,14 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
         {!plan ? (
           <EmptyState clientId={clientId} />
         ) : plan.source === "agent" ? (
-          <AgentPlanView plan={plan} onRefresh={() => refresh()} />
+          <AgentPlanView
+            plan={plan}
+            onRefresh={() => refresh()}
+            onApproveTask={handleApproveTask}
+            onApprovePlan={handleApprovePlan}
+            onRedispatch={handleRedispatch}
+            dispatchMessage={dispatchMessage}
+          />
         ) : (
           <>
             {/* Overall progress */}
