@@ -2,9 +2,31 @@
 
 > Documento vivo. Se actualiza al inicio y cierre de cada sesión de trabajo.
 
-**Última actualización:** 2026-12-03 (Keywords: URL objetivo, dedup, superseded, aprobaciones)
-**Fase actual:** Gestión de keywords hardened. AI Overviews en progreso.
+**Última actualización:** 2026-12-07 (Panel agente asesor, plataforma fix, panel colapsable)
+**Fase actual:** Auto-ejecución + agente asesor. AI Overviews en progreso.
 **Próximo hito:** AI Overviews de Google (DataForSEO) → Feature 3 de petición-cerebro-keywords.
+
+### ✅ Panel agente asesor + fix plataforma (2026-12-07)
+
+**PRs:**
+- PR #8: Auto-ejecución al aprobar (dispatch, cola Agent API, reconciliador) — MERGED
+- PR #9: Botón Aprobar en planes de agente (pendiente merge)
+- PR #10: Agente asesor en todos los clientes + panel colapsable
+
+**Implementado:**
+1. **Fix detectPlatform**: low-confidence OTRO no pisa NEXTJS. Sync protege platform existente.
+2. **resolveAgentSite(clientId)**: resolver único de sitio para el agente. Prioriza repo.
+3. **Agente en todos los clientes**: modo advisor (WP/MIGRACION/OTRO) y changes (NEXTJS+repo).
+   - Herramientas: get_plan_tasks, get_task_detail (ambos modos). propose/submit solo en changes.
+   - System prompt asesor: guía paso a paso (WP/Elementor, GSC, GA4, GMB).
+   - Badge "Modo asesor" / "Modo cambios". Soporte taskId para precargar contexto.
+4. **Panel derecho colapsable**: riel 40px, localStorage, visible desde lg.
+
+**Pendiente:**
+- Merge PR #9 (botón aprobar) y PR #10 (agente asesor)
+- Poner APPROVAL_RECONCILER_DRY_RUN=false en worker
+- Re-despachar Click Society y Química Ecológica
+- Configurar EASYPANEL_DEPLOY_WEB/WORKER en GitHub Secrets
 
 ### ✅ Gestión de keywords + aprobaciones (2026-12-03)
 

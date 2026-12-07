@@ -38,11 +38,13 @@ interface CreatedCR {
 
 interface AgentChatPanelProps {
   clientId: string;
+  taskId?: string | null;
   onClose?: () => void;
 }
 
-export function AgentChatPanel({ clientId, onClose }: AgentChatPanelProps) {
+export function AgentChatPanel({ clientId, taskId, onClose }: AgentChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [mode, setMode] = useState<"changes" | "advisor" | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -70,7 +72,7 @@ export function AgentChatPanel({ clientId, onClose }: AgentChatPanelProps) {
         const res = await fetch("/api/agent-chat/conversations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ client_id: clientId }),
+          body: JSON.stringify({ client_id: clientId, ...(taskId ? { task_id: taskId } : {}) }),
         });
         if (!res.ok) {
           const d = await res.json();
@@ -78,7 +80,13 @@ export function AgentChatPanel({ clientId, onClose }: AgentChatPanelProps) {
           return;
         }
         const data = await res.json();
-        if (!cancelled) setConversationId(data.id);
+        if (!cancelled) {
+          setConversationId(data.id);
+          setMode(data.mode ?? "changes");
+          if (data.initial_context) {
+            setInput(`Necesito ayuda con esta tarea:\n${data.initial_context}`);
+          }
+        }
       } catch {
         if (!cancelled) setError("Error de conexion");
       }
@@ -87,7 +95,7 @@ export function AgentChatPanel({ clientId, onClose }: AgentChatPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [clientId]);
+  }, [clientId, taskId]);
 
   const sendMessage = useCallback(async () => {
     if (!conversationId || !input.trim() || streaming) return;
@@ -241,8 +249,18 @@ export function AgentChatPanel({ clientId, onClose }: AgentChatPanelProps) {
         <div className="flex items-center gap-2">
           <Bot className="size-4 text-primary" />
           <span className="text-sm font-semibold text-foreground">
-            Agente de Cambios
+            {mode === "advisor" ? "Agente Asesor" : "Agente de Cambios"}
           </span>
+          {mode && (
+            <span className={cn(
+              "font-mono text-[0.55rem] px-1.5 py-0.5 rounded border",
+              mode === "advisor"
+                ? "bg-purple-500/10 text-purple-600 border-purple-500/30"
+                : "bg-ds-blue/10 text-ds-blue border-ds-blue/30"
+            )}>
+              {mode === "advisor" ? "Modo asesor" : "Modo cambios"}
+            </span>
+          )}
         </div>
         {onClose && (
           <button

@@ -7,6 +7,7 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { UserRole } from "@prisma/client";
+import { resolveAgentSite } from "@/lib/site-platform";
 
 export async function POST(req: Request) {
   const session = await getSession();
@@ -14,8 +15,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
-  const body = (await req.json()) as { client_id?: string };
-  const { client_id: clientId } = body;
+  const body = (await req.json()) as { client_id?: string; task_id?: string };
+  const { client_id: clientId, task_id: taskId } = body;
 
   if (!clientId) {
     return NextResponse.json(
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // Load client + site
+  // Load client
   const client = await prisma.client.findUnique({
     where: { id: clientId },
     select: {
@@ -32,11 +33,6 @@ export async function POST(req: Request) {
       cerebroClientId: true,
       name: true,
       domain: true,
-      sites: {
-        take: 1,
-        orderBy: { id: "asc" },
-        select: { platform: true, githubRepo: true, url: true },
-      },
     },
   });
 
@@ -63,25 +59,11 @@ export async function POST(req: Request) {
     }
   }
 
-  // Gate: only NEXTJS with githubRepo
-  const site = client.sites[0];
-  if (!site || site.platform !== "NEXTJS") {
-    return NextResponse.json(
-      { error: "El chat de cambios solo esta disponible para sitios Next.js" },
-      { status: 403 },
-    );
-  }
-  if (!site.githubRepo) {
-    return NextResponse.json(
-      {
-        error:
-          "El sitio no tiene repositorio de GitHub configurado",
-      },
-      { status: 403 },
-    );
-  }
+  // Resolve site and mode
+  const resolved = await resolveAgentSite(clientId);
+  const mode = resolved?.mode ?? "advisor";
 
-  if (!client.cerebroClientId) {
+  if (!client.cerebroClientId && mode === "changes") {
     return NextResponse.json(
       { error: "Cliente sin ID de Notion (cerebroClientId)" },
       { status: 400 },
@@ -95,12 +77,25 @@ export async function POST(req: Request) {
     select: { id: true },
   });
 
+  // Build initial context from task if provided
+  let initialContext: string | null = null;
+  if (taskId) {
+    const task = await prisma.planTask.findUnique({
+      where: { id: taskId },
+      select: { title: true, objective: true, actionType: true, targetUrl: true, targetKeyword: true },
+    });
+    if (task) {
+      initialContext = `Tarea: ${task.title}\nTipo: ${task.actionType ?? "general"}\n${task.objective ?? ""}${task.targetUrl ? `\nURL: ${task.targetUrl}` : ""}${task.targetKeyword ? `\nKeyword: ${task.targetKeyword}` : ""}`;
+    }
+  }
+
   const conv = await prisma.agentConversation.create({
     data: {
       clientId: client.id,
-      notionClientId: client.cerebroClientId,
+      notionClientId: client.cerebroClientId ?? "",
       planId: activePlan?.id ?? null,
       userId: session.user.id,
+      mode,
       status: "OPEN",
     },
   });
@@ -109,7 +104,9 @@ export async function POST(req: Request) {
     {
       id: conv.id,
       client_id: conv.clientId,
+      mode,
       status: conv.status,
+      initial_context: initialContext,
       created_at: conv.createdAt.toISOString(),
     },
     { status: 201 },

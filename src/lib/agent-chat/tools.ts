@@ -4,8 +4,10 @@ import { MAX_ITEMS_PER_CR } from "./config";
 
 // ── Tool definitions ────────────────────────────────────────────────────────
 
-export function getToolDefinitions(): Anthropic.Tool[] {
-  return [
+export type AgentChatMode = "changes" | "advisor";
+
+export function getToolDefinitions(mode: AgentChatMode = "changes"): Anthropic.Tool[] {
+  const tools: Anthropic.Tool[] = [
     {
       name: "get_seo_plan",
       description:
@@ -17,6 +19,24 @@ export function getToolDefinitions(): Anthropic.Tool[] {
       description:
         "Obtiene las keywords objetivo del cliente con volumen y posicion actual.",
       input_schema: { type: "object" as const, properties: {}, required: [] },
+    },
+    {
+      name: "get_plan_tasks",
+      description:
+        "Obtiene las tareas del plan activo con titulo, estado, modo (AI/Hibrida/Humana), si esta aprobada, y asignada a quien.",
+      input_schema: { type: "object" as const, properties: {}, required: [] },
+    },
+    {
+      name: "get_task_detail",
+      description:
+        "Obtiene el detalle de una tarea especifica: pasos, prompts, notas, errores.",
+      input_schema: {
+        type: "object" as const,
+        properties: {
+          task_id: { type: "string", description: "ID de la tarea" },
+        },
+        required: ["task_id"],
+      },
     },
     // get_site_sections — desactivada en v1: Constructor no tiene endpoint de site-map.
     // {
@@ -30,7 +50,11 @@ export function getToolDefinitions(): Anthropic.Tool[] {
     //   description: "Pide al usuario que suba un archivo (imagen, documento).",
     //   input_schema: { type: "object" as const, properties: { prompt: { type: "string" } }, required: ["prompt"] },
     // },
-    {
+  ];
+
+  // Changes-only tools
+  if (mode === "changes") {
+    tools.push({
       name: "propose_change_summary",
       description: `Muestra al usuario un resumen estructurado de los cambios para confirmar. Max ${MAX_ITEMS_PER_CR} items.`,
       input_schema: {
@@ -58,8 +82,8 @@ export function getToolDefinitions(): Anthropic.Tool[] {
         },
         required: ["items"],
       },
-    },
-    {
+    });
+    tools.push({
       name: "submit_change_request",
       description:
         "Envia la solicitud. SOLO despues de confirmacion explicita del usuario.",
@@ -70,8 +94,8 @@ export function getToolDefinitions(): Anthropic.Tool[] {
         },
         required: ["confirmed"],
       },
-    },
-    {
+    });
+    tools.push({
       name: "get_request_status",
       description: "Consulta el estado de una solicitud existente.",
       input_schema: {
@@ -81,8 +105,10 @@ export function getToolDefinitions(): Anthropic.Tool[] {
         },
         required: ["request_code"],
       },
-    },
-  ];
+    });
+  }
+
+  return tools;
 }
 
 // ── Tool context ────────────────────────────────────────────────────────────
@@ -117,6 +143,10 @@ export async function executeTool(
       return executeGetSeoPlan(ctx);
     case "get_keywords":
       return executeGetKeywords(ctx);
+    case "get_plan_tasks":
+      return executeGetPlanTasks(ctx);
+    case "get_task_detail":
+      return executeGetTaskDetail(input as { task_id: string }, ctx);
     case "propose_change_summary":
       return executeProposeSummary(
         input as {
@@ -224,6 +254,135 @@ async function executeGetKeywords(ctx: ToolContext): Promise<string> {
       targetUrl: k.targetUrl,
       position: k.rankings[0]?.position ?? null,
       lastChecked: k.rankings[0]?.checkedAt ?? null,
+    })),
+  });
+}
+
+async function executeGetPlanTasks(ctx: ToolContext): Promise<string> {
+  const plan = await prisma.monthlyPlan.findFirst({
+    where: { clientId: ctx.clientId, status: { notIn: ["ARCHIVED"] } },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      month: true,
+      status: true,
+      tasks: {
+        orderBy: { order: "asc" },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          mode: true,
+          assignee: true,
+          approvedBy: true,
+          approvedAt: true,
+          actionType: true,
+          category: true,
+          priority: true,
+          targetUrl: true,
+          targetKeyword: true,
+        },
+      },
+    },
+  });
+
+  if (!plan) {
+    return JSON.stringify({ type: "plan_tasks", message: "No hay plan activo." });
+  }
+
+  return JSON.stringify({
+    type: "plan_tasks",
+    planId: plan.id,
+    month: plan.month,
+    status: plan.status,
+    tasks: plan.tasks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      mode: t.mode,
+      assignee: t.assignee ?? "ejecutor",
+      approved: !!t.approvedAt,
+      approvedBy: t.approvedBy,
+      actionType: t.actionType,
+      category: t.category,
+      priority: t.priority,
+      targetUrl: t.targetUrl,
+      targetKeyword: t.targetKeyword,
+    })),
+  });
+}
+
+async function executeGetTaskDetail(
+  input: { task_id: string },
+  ctx: ToolContext,
+): Promise<string> {
+  const task = await prisma.planTask.findUnique({
+    where: { id: input.task_id },
+    select: {
+      id: true,
+      title: true,
+      objective: true,
+      status: true,
+      mode: true,
+      actionType: true,
+      category: true,
+      assignee: true,
+      targetUrl: true,
+      targetKeyword: true,
+      dataSource: true,
+      agentSteps: true,
+      statusNote: true,
+      blockedReason: true,
+      failureReason: true,
+      approvedBy: true,
+      plan: { select: { clientId: true } },
+      steps: {
+        orderBy: { order: "asc" },
+        select: {
+          id: true,
+          title: true,
+          type: true,
+          status: true,
+          notes: true,
+          prompt: true,
+        },
+      },
+    },
+  });
+
+  if (!task) {
+    return JSON.stringify({ type: "task_detail", error: "Tarea no encontrada." });
+  }
+
+  // Security: only return tasks for this client
+  if (task.plan.clientId !== ctx.clientId) {
+    return JSON.stringify({ type: "task_detail", error: "Tarea no pertenece a este cliente." });
+  }
+
+  return JSON.stringify({
+    type: "task_detail",
+    id: task.id,
+    title: task.title,
+    objective: task.objective,
+    status: task.status,
+    mode: task.mode,
+    actionType: task.actionType,
+    category: task.category,
+    assignee: task.assignee ?? "ejecutor",
+    targetUrl: task.targetUrl,
+    targetKeyword: task.targetKeyword,
+    dataSource: task.dataSource,
+    agentSteps: task.agentSteps,
+    statusNote: task.statusNote,
+    blockedReason: task.blockedReason,
+    failureReason: task.failureReason,
+    approvedBy: task.approvedBy,
+    steps: task.steps.map((s) => ({
+      title: s.title,
+      type: s.type,
+      status: s.status,
+      notes: s.notes,
+      prompt: s.prompt,
     })),
   });
 }

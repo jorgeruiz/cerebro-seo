@@ -38,13 +38,15 @@ export async function POST(
       planId: true,
       userId: true,
       status: true,
+      mode: true,
       client: {
         select: {
           name: true,
           domain: true,
           sites: {
             take: 1,
-            select: { url: true },
+            orderBy: { id: "asc" },
+            select: { url: true, platform: true, framework: true },
           },
         },
       },
@@ -85,9 +87,12 @@ export async function POST(
     );
   }
 
+  const site = conv.client.sites[0];
   const siteDomain =
-    conv.client.sites[0]?.url?.replace(/^https?:\/\//, "").replace(/\/$/, "") ??
+    site?.url?.replace(/^https?:\/\//, "").replace(/\/$/, "") ??
     conv.client.domain;
+
+  const mode = (conv.mode as "changes" | "advisor") ?? "changes";
 
   const stream = handleAgentMessage({
     conversationId: conv.id,
@@ -97,6 +102,9 @@ export async function POST(
     siteDomain,
     planId: conv.planId,
     userMessage: body.message.trim(),
+    mode,
+    platform: site?.platform ?? null,
+    framework: site?.framework ?? null,
   });
 
   return new Response(stream, {

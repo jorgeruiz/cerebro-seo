@@ -1065,6 +1065,7 @@ model AgentConversation {
   userId             String
   user               User                     @relation(fields: [userId], references: [id])
   status             AgentConversationStatus  @default(OPEN)
+  mode               String?                  // "changes" | "advisor" — null = legacy (changes)
   constructorCrId    String?
   constructorCrCode  String?
   tokensIn           Int                      @default(0)
