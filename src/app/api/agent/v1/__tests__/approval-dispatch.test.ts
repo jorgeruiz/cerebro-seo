@@ -584,12 +584,12 @@ describe("Lifecycle endpoints — contracts", () => {
 // ─── waitingReason consistency tests ────────────────────────────────────────
 
 describe("waitingReason — consistency", () => {
-  it("agent plan actions route sets waitingReason='approval' for requiresApproval tasks", () => {
+  it("agent plan actions route sets waitingReason='approval' for tasks needing approval", () => {
     const source = readFileSync(
       join(ROOT, "src/app/api/agent/v1/plans/[planId]/actions/route.ts"),
       "utf-8"
     );
-    expect(source).toContain('waitingReason: action.requiresApproval ? "approval" : null');
+    expect(source).toContain('waitingReason: needsApproval ? "approval" : null');
   });
 
   it("task-processor sets waitingReason='human_step' for HUMAN steps", () => {

@@ -5,6 +5,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withAgentAuth } from "@/lib/agent-auth";
 import { ACTION_TYPES } from "@/lib/plan/task-catalog";
+import { resolveDefaultAssignee } from "@/lib/plan/default-assignee";
+import { notifyTeam } from "@/lib/notify";
 
 const actionSchema = z.object({
   type: z.string().min(1),
@@ -15,7 +17,7 @@ const actionSchema = z.object({
   priority: z.number().int().min(1).max(10).default(5),
   category: z.enum(["technical", "content", "setup"]).default("technical"),
   mode: z.enum(["AI", "HYBRID", "HUMAN"]).default("HYBRID"),
-  assignee: z.enum(["ejecutor", "felix"]).default("ejecutor"),
+  assignee: z.enum(["ejecutor", "felix"]).optional(), // Optional — resolved from map if missing
   requiresApproval: z.boolean().default(false),
   dataSource: z.string().max(2000).optional(),
   steps: z.array(z.string().max(1000)).max(20).optional(),
@@ -41,7 +43,14 @@ async function handlePost(
       id: true,
       status: true,
       clientId: true,
-      client: { select: { sites: { select: { id: true }, take: 1 } } },
+      approvedAt: true,
+      month: true,
+      client: {
+        select: {
+          name: true,
+          sites: { select: { id: true, platform: true }, take: 1 },
+        },
+      },
       _count: { select: { tasks: true } },
     },
   });
@@ -49,18 +58,21 @@ async function handlePost(
     return NextResponse.json({ error: "Plan not found" }, { status: 404 });
   }
 
-  // Only allow adding actions to draft plans
-  if (plan.status !== "PLANNING") {
+  // Allow PLANNING and ACTIVE; reject others
+  if (plan.status !== "PLANNING" && plan.status !== "ACTIVE") {
     return NextResponse.json(
-      { error: "Can only add actions to draft plans", planStatus: plan.status },
+      { error: `Cannot add actions to plan in status "${plan.status}"`, planStatus: plan.status },
       { status: 409 }
     );
   }
 
+  const isActivePlan = plan.status === "ACTIVE";
   const siteId = plan.client.sites[0]?.id;
   if (!siteId) {
     return NextResponse.json({ error: "Client has no site configured" }, { status: 422 });
   }
+
+  const sitePlatform = plan.client.sites[0]?.platform ?? null;
 
   let body: unknown;
   try {
@@ -94,7 +106,6 @@ async function handlePost(
     }
   }
 
-  // If ANY action has an invalid type, reject the entire batch with clear errors
   if (errors.length > 0) {
     return NextResponse.json(
       { error: "Invalid action types in batch", invalidActions: errors },
@@ -102,17 +113,48 @@ async function handlePost(
     );
   }
 
+  // Resolve assignees and collect warnings
+  const warnings: string[] = [];
+  const resolvedActions = validActions.map((action) => {
+    const analystSentAssignee = action.assignee; // undefined if not sent
+
+    if (!analystSentAssignee) {
+      // Not sent — use default map
+      const resolved = resolveDefaultAssignee(action.type, sitePlatform);
+      if (resolved.warning) warnings.push(resolved.warning);
+      return { ...action, assignee: resolved.assignee };
+    }
+
+    // Analyst sent explicit assignee — check against map for WP
+    if (sitePlatform === "WORDPRESS") {
+      const mapped = resolveDefaultAssignee(action.type, sitePlatform);
+      if (mapped.fromMap && mapped.assignee !== analystSentAssignee) {
+        warnings.push(
+          `Acción "${action.title}" (${action.type}): analista asignó "${analystSentAssignee}", mapa sugiere "${mapped.assignee}"`
+        );
+      }
+    }
+
+    return { ...action, assignee: analystSentAssignee };
+  });
+
+  if (warnings.length > 0) {
+    for (const w of warnings) console.warn(`[actions-post] ${w}`);
+  }
+
   const startOrder = plan._count.tasks;
   const created = await prisma.$transaction(
-    validActions.map((action, i) =>
-      prisma.planTask.create({
+    resolvedActions.map((action, i) => {
+      // In ACTIVE plan: new actions require approval, regardless of requiresApproval flag
+      const needsApproval = isActivePlan ? true : action.requiresApproval;
+      return prisma.planTask.create({
         data: {
           planId,
           siteId,
           order: startOrder + i,
           title: action.title,
           objective: action.description ?? "",
-          prompt: "", // Agent plans don't use prompts
+          prompt: "",
           mode: action.mode,
           kind: CATEGORY_TO_KIND[action.category] as "CODE" | "CONTENT" | "SETUP",
           priority: action.priority,
@@ -120,10 +162,10 @@ async function handlePost(
           actionType: action.type,
           targetKeyword: action.targetKeyword ?? null,
           targetUrl: action.url ?? null,
-          status: action.requiresApproval ? "WAITING_HUMAN" : "READY",
-          waitingReason: action.requiresApproval ? "approval" : null,
-          assignee: action.assignee,
-          requiresApproval: action.requiresApproval,
+          status: needsApproval ? "WAITING_HUMAN" : "READY",
+          waitingReason: needsApproval ? "approval" : null,
+          assignee: action.assignee ?? "ejecutor",
+          requiresApproval: needsApproval,
           dataSource: action.dataSource ?? null,
           agentSteps: action.steps ?? undefined,
         },
@@ -136,9 +178,21 @@ async function handlePost(
           priority: true,
           order: true,
         },
-      })
-    )
+      });
+    })
   );
+
+  // Notify Felix about new actions in active plan
+  if (isActivePlan && created.length > 0) {
+    const titles = created.map((t) => `- ${t.title}`).join("\n");
+    notifyTeam({
+      to: "felix",
+      title: `${created.length} acciones nuevas en plan aprobado`,
+      body: `${plan.client.name} (${plan.month}):\n${titles}\n\nRequieren aprobación.`,
+      url: `${process.env.NEXTAUTH_URL ?? ""}/clientes/${plan.clientId}/plan-mensual`,
+      dedupeKey: `new-actions:${planId}:${new Date().toISOString().slice(0, 13)}`,
+    }).catch(() => {}); // best effort
+  }
 
   const STATUS_REVERSE: Record<string, string> = {
     READY: "pending",
@@ -154,8 +208,10 @@ async function handlePost(
       assignee: t.assignee,
       priority: t.priority,
       order: t.order,
+      pendingApproval: isActivePlan,
     })),
     count: created.length,
+    ...(warnings.length > 0 ? { warnings } : {}),
   }, { status: 201 });
 }
 

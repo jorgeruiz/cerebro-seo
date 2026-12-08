@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { planTaskQueue, decomposeQueue } from "@/server/jobs/queues";
 import { runTaskWatchdog } from "@/server/jobs/processors/task-watchdog";
 import { dispatchApprovedTasks, type DispatchResult } from "@/lib/plan/approval-dispatch";
+import { reassignTask, type ReassignResult } from "@/lib/plan/reassign";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -80,6 +81,9 @@ export interface PlanTaskFullView {
   dispatchedAt: string | null;
   notionTaskUrl: string | null;
   waitingReason: string | null;
+  reassignedBy: string | null;
+  reassignedAt: string | null;
+  previousAssignee: string | null;
   steps: PlanStepView[];
   runs: TaskRunView[];
 }
@@ -237,6 +241,9 @@ export async function getPlanData(
       dispatchedAt: t.dispatchedAt?.toISOString() ?? null,
       notionTaskUrl: t.notionTaskUrl ?? null,
       waitingReason: t.waitingReason ?? null,
+      reassignedBy: t.reassignedBy ?? null,
+      reassignedAt: t.reassignedAt?.toISOString() ?? null,
+      previousAssignee: t.previousAssignee ?? null,
       steps: t.steps.map((s) => ({
         id: s.id,
         order: s.order,
@@ -1904,6 +1911,18 @@ export async function actionRedispatchPlan(
   });
 
   return { ok: true, approved: 0, dispatch };
+}
+
+/** Reassign a task between Ejecutor and Felix */
+export async function actionReassignTask(
+  taskId: string,
+  newAssignee: "ejecutor" | "felix"
+): Promise<ReassignResult> {
+  "use server";
+  const auth = await requireStaff();
+  if (!auth.ok) return { ok: false, changed: false, error: auth.error };
+
+  return reassignTask({ taskId, newAssignee, changedBy: auth.slug });
 }
 
 /** Batch-approve multiple plans (and all their tasks) */

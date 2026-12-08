@@ -5,13 +5,15 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withAgentAuth } from "@/lib/agent-auth";
 import { PlanTaskStatus } from "@prisma/client";
+import { reassignTask } from "@/lib/plan/reassign";
 
 const patchSchema = z.object({
-  status: z.enum(["pending", "in_progress", "blocked", "waiting_approval", "done", "skipped"]),
+  status: z.enum(["pending", "in_progress", "blocked", "waiting_approval", "done", "skipped"]).optional(),
+  assignee: z.enum(["ejecutor", "felix"]).optional(),
   note: z.string().max(2000).optional(),
   url: z.string().url().max(500).optional(),
   steps: z.array(z.string().max(1000)).max(20).optional(),
-});
+}).strict();
 
 const STATUS_MAP: Record<string, PlanTaskStatus> = {
   pending: "READY",
@@ -38,13 +40,35 @@ async function handler(
 
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
+    const fieldErrors = parsed.error.flatten().fieldErrors;
+    // Check for unrecognized keys
+    const issues = parsed.error.issues;
+    const unrecognized = issues
+      .filter((i) => i.code === "unrecognized_keys")
+      .flatMap((i) => (i as z.ZodIssue & { keys: string[] }).keys ?? []);
+
+    if (unrecognized.length > 0) {
+      return NextResponse.json(
+        { error: "Unrecognized fields", unknownFields: unrecognized },
+        { status: 400 }
+      );
+    }
+
     return NextResponse.json(
-      { error: "Validation failed", details: parsed.error.flatten().fieldErrors },
+      { error: "Validation failed", details: fieldErrors },
       { status: 400 }
     );
   }
 
-  const { status, note, url, steps } = parsed.data;
+  const { status, assignee, note, url, steps } = parsed.data;
+
+  // Must have at least status or assignee
+  if (!status && !assignee) {
+    return NextResponse.json(
+      { error: "At least status or assignee is required" },
+      { status: 400 }
+    );
+  }
 
   // blocked and skipped require a note
   if ((status === "blocked" || status === "skipped") && !note) {
@@ -54,10 +78,57 @@ async function handler(
     );
   }
 
-  // Verify task exists
+  // Handle reassignment first if requested
+  let reassignResult = null;
+  if (assignee) {
+    reassignResult = await reassignTask({
+      taskId,
+      newAssignee: assignee,
+      changedBy: "agent",
+    });
+
+    if (!reassignResult.ok) {
+      const statusCode = reassignResult.errorCode === "TASK_NOT_FOUND" ? 404 :
+                         reassignResult.errorCode === "TASK_CLAIMED" ? 409 : 409;
+      return NextResponse.json(
+        { error: reassignResult.errorCode ?? "REASSIGN_FAILED", message: reassignResult.error },
+        { status: statusCode }
+      );
+    }
+  }
+
+  // If no status change requested, return the reassignment result
+  if (!status) {
+    const task = await prisma.planTask.findUnique({
+      where: { id: taskId },
+      select: {
+        id: true, status: true, assignee: true, resultUrls: true,
+        statusNote: true, statusChangedBy: true, statusChangedAt: true,
+        completedAt: true, agentSteps: true, reassignedBy: true,
+        reassignedAt: true, notionTaskUrl: true,
+      },
+    });
+
+    if (!task) {
+      return NextResponse.json({ error: "Action not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      id: task.id,
+      status: Object.entries(STATUS_MAP).find(([, v]) => v === task.status)?.[0] ?? task.status.toLowerCase(),
+      assignee: task.assignee ?? "ejecutor",
+      resultUrls: task.resultUrls,
+      note: task.statusNote,
+      reassignedBy: task.reassignedBy,
+      reassignedAt: task.reassignedAt?.toISOString() ?? null,
+      notionTaskUrl: task.notionTaskUrl,
+    });
+  }
+
+  // Verify task exists for status change
   const task = await prisma.planTask.findUnique({
     where: { id: taskId },
-    select: { id: true, status: true, resultUrls: true, planId: true, approvedAt: true, claimedBy: true, claimExpiresAt: true },
+    select: { id: true, status: true, resultUrls: true, planId: true, approvedAt: true, claimedBy: true, claimExpiresAt: true, statusNote: true },
   });
   if (!task) {
     return NextResponse.json({ error: "Action not found" }, { status: 404 });
@@ -71,22 +142,19 @@ async function handler(
     );
   }
 
-  // Block status changes on actions claimed by another agent with active lease
-  if (task.claimedBy && task.claimExpiresAt && task.claimExpiresAt > new Date()) {
-    // The agent making this request is unknown (PATCH doesn't send agent ID),
-    // so we only warn — the new lifecycle endpoints should be used instead.
-  }
-
   const newStatus = STATUS_MAP[status];
   const resultUrls = url ? [...task.resultUrls, url] : task.resultUrls;
   const now = new Date();
+
+  // Only update statusNote if note was explicitly provided
+  const noteUpdate = note !== undefined ? { statusNote: note } : {};
 
   const updated = await prisma.planTask.update({
     where: { id: taskId },
     data: {
       status: newStatus,
       resultUrls,
-      statusNote: note ?? null,
+      ...noteUpdate,
       statusChangedBy: "agent",
       statusChangedAt: now,
       ...(status === "blocked" && { blockedReason: note }),
@@ -97,12 +165,16 @@ async function handler(
     select: {
       id: true,
       status: true,
+      assignee: true,
       resultUrls: true,
       statusNote: true,
       statusChangedBy: true,
       statusChangedAt: true,
       completedAt: true,
       agentSteps: true,
+      reassignedBy: true,
+      reassignedAt: true,
+      notionTaskUrl: true,
     },
   });
 
@@ -133,12 +205,16 @@ async function handler(
   return NextResponse.json({
     id: updated.id,
     status,
+    assignee: updated.assignee ?? "ejecutor",
     resultUrls: updated.resultUrls,
     note: updated.statusNote,
     changedBy: updated.statusChangedBy,
     changedAt: updated.statusChangedAt?.toISOString() ?? null,
     completedAt: updated.completedAt?.toISOString() ?? null,
     steps: updated.agentSteps ?? null,
+    reassignedBy: updated.reassignedBy,
+    reassignedAt: updated.reassignedAt?.toISOString() ?? null,
+    notionTaskUrl: updated.notionTaskUrl,
   });
 }
 
