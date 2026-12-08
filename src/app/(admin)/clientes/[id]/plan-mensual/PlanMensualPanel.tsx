@@ -35,6 +35,7 @@ import {
   actionApproveTask,
   actionApprovePlan,
   actionRedispatchPlan,
+  actionReassignTask,
   type PlanFullView,
   type PreflightCheck,
   type PlanTaskFullView,
@@ -2351,6 +2352,17 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
     });
   }
 
+  function handleReassignTask(taskId: string, newAssignee: "ejecutor" | "felix") {
+    setError(null);
+    startTransition(async () => {
+      const result = await actionReassignTask(taskId, newAssignee);
+      if (!result.ok) {
+        setError(result.error ?? "Error al reasignar");
+      }
+      await refresh();
+    });
+  }
+
   function handleSubmitReview() {
     if (!plan) return;
     handleAction(() => actionSubmitForReview(plan.id));
@@ -2461,6 +2473,7 @@ export function PlanMensualPanel({ clientId, initialPlan, initialMonths }: Props
             onApproveTask={handleApproveTask}
             onApprovePlan={handleApprovePlan}
             onRedispatch={handleRedispatch}
+            onReassignTask={handleReassignTask}
             dispatchMessage={dispatchMessage}
           />
         ) : (

@@ -966,6 +966,11 @@ model PlanTask {
   dispatchedAt       DateTime?      // cuándo se despachó tras aprobación
   lastNotifiedAt     DateTime?      // última notificación enviada sobre esta tarea
 
+  // ── Reasignación ──
+  reassignedBy       String?        // quién reasignó (slug)
+  reassignedAt       DateTime?      // cuándo se reasignó
+  previousAssignee   String?        // responsable anterior ("ejecutor" | "felix")
+
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 

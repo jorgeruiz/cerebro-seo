@@ -4,7 +4,7 @@ import { useState, useTransition, useEffect, useRef } from "react";
 import {
   Bot, User, CheckCircle2, XCircle, Clock, Ban, AlertTriangle,
   ExternalLink, ChevronDown, ChevronRight, Loader2, ShieldCheck,
-  RefreshCw, Inbox, FileText,
+  RefreshCw, Inbox, FileText, ArrowRightLeft,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
@@ -101,11 +101,13 @@ function ActionRow({
   task,
   onStatusChange,
   onApproveTask,
+  onReassignTask,
   isActing,
 }: {
   task: PlanTaskFullView;
   onStatusChange: (taskId: string, status: "done" | "blocked" | "skipped", note: string) => void;
   onApproveTask: (taskId: string) => void;
+  onReassignTask: (taskId: string, newAssignee: "ejecutor" | "felix") => void;
   isActing: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -114,6 +116,8 @@ function ActionRow({
   const StatusIcon = statusInfo.icon;
   const isFelix = task.assignee === "felix";
   const canApprove = !task.approvedAt && !isClosed;
+  const hasClaim = !!task.claimedBy && !!task.claimExpiresAt && new Date(task.claimExpiresAt) > new Date();
+  const canReassign = !isClosed && task.status !== "RUNNING" && !hasClaim;
 
   return (
     <div className={cn(
@@ -172,6 +176,24 @@ function ActionRow({
             className={cn(buttonVariants({ variant: "outline-mono", size: "sm" }), "gap-1 text-emerald-600 h-6 px-2 text-[0.6rem]")}
           >
             <ShieldCheck className="h-2.5 w-2.5" /> Aprobar
+          </button>
+        )}
+
+        {/* Reassign button */}
+        {canReassign && (
+          <button
+            disabled={isActing}
+            onClick={(e) => {
+              e.stopPropagation();
+              const target = isFelix ? "ejecutor" : "felix";
+              if (confirm(`¿Reasignar a ${target === "felix" ? "Felix" : "Ejecutor"}? Se conserva la aprobación.`)) {
+                onReassignTask(task.id, target);
+              }
+            }}
+            className={cn(buttonVariants({ variant: "outline-mono", size: "sm" }), "gap-1 h-6 px-2 text-[0.6rem] text-muted-foreground")}
+            title={`Reasignar a ${isFelix ? "Ejecutor" : "Felix"}`}
+          >
+            <ArrowRightLeft className="h-2.5 w-2.5" /> {isFelix ? "→ Ejecutor" : "→ Felix"}
           </button>
         )}
 
@@ -261,6 +283,13 @@ function ActionRow({
             </div>
           )}
 
+          {/* Reassigned indicator */}
+          {task.reassignedBy && (
+            <p className="font-mono text-[0.5rem] text-muted-foreground">
+              Reasignada por {task.reassignedBy} · {task.reassignedAt ? new Date(task.reassignedAt).toLocaleDateString("es-MX") : ""}{task.previousAssignee ? ` (antes: ${task.previousAssignee})` : ""}
+            </p>
+          )}
+
           {/* Action buttons — only for open tasks */}
           {!isClosed && (
             <div className="flex items-center gap-2 pt-1">
@@ -311,6 +340,7 @@ export function AgentPlanView({
   onApproveTask,
   onApprovePlan,
   onRedispatch,
+  onReassignTask,
   dispatchMessage,
 }: {
   plan: PlanFullView;
@@ -318,6 +348,7 @@ export function AgentPlanView({
   onApproveTask: (taskId: string) => void;
   onApprovePlan: () => void;
   onRedispatch: () => void;
+  onReassignTask: (taskId: string, newAssignee: "ejecutor" | "felix") => void;
   dispatchMessage: string | null;
 }) {
   const [isActing, startTransition] = useTransition();
@@ -456,6 +487,7 @@ export function AgentPlanView({
             task={task}
             onStatusChange={handleStatusChange}
             onApproveTask={onApproveTask}
+            onReassignTask={onReassignTask}
             isActing={isActing}
           />
         ))}

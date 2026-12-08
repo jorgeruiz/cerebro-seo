@@ -80,6 +80,8 @@ async function handleGet(
           voidReason: true,
           completedAt: true,
           completedById: true,
+          notionTaskId: true,
+          notionTaskUrl: true,
           createdAt: true,
         },
       },
@@ -123,6 +125,8 @@ async function handleGet(
     approvedBy: t.approvedBy ?? null,
     approvedAt: t.approvedAt?.toISOString() ?? null,
     completedBy: t.completedById,
+    notionTaskId: t.notionTaskId ?? null,
+    notionTaskUrl: t.notionTaskUrl ?? null,
     createdAt: t.createdAt.toISOString(),
   }));
 
