@@ -114,9 +114,13 @@ process.on("SIGINT", shutdown);
     const { initSchedulers } = await import("@/server/jobs/schedulers");
     const { initWatchdogScheduler } = await import("@/server/jobs/schedulers/watchdog-scheduler");
     const { initApprovalReconcilerScheduler } = await import("@/server/jobs/schedulers/approval-reconciler-scheduler");
+    const { initNotionApprovalSyncScheduler } = await import("@/server/jobs/schedulers/notion-approval-sync-scheduler");
+    const { initNotionCloseReconcilerScheduler } = await import("@/server/jobs/schedulers/notion-close-reconciler-scheduler");
     await initSchedulers();
     await initWatchdogScheduler();
     await initApprovalReconcilerScheduler();
+    await initNotionApprovalSyncScheduler();
+    await initNotionCloseReconcilerScheduler();
     console.log("[plan-runner] Schedulers registered.");
   } catch (err) {
     console.error("[plan-runner] Scheduler init failed:", err instanceof Error ? err.message : err);

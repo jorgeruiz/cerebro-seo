@@ -16,6 +16,7 @@ async function handler(req: NextRequest) {
   const assigneeFilter = url.searchParams.get("assignee") ?? "ejecutor";
   const clientId = url.searchParams.get("clientId");
   const planId = url.searchParams.get("planId");
+  const approvalFilter = url.searchParams.get("approval"); // approved|pending|rejected
   const limit = Math.min(Number(url.searchParams.get("limit") ?? "50"), 200);
 
   // Map external status to DB status
@@ -38,6 +39,7 @@ async function handler(req: NextRequest) {
       ...(assigneeFilter === "ejecutor"
         ? { OR: [{ assignee: null }, { assignee: "ejecutor" }] }
         : { assignee: assigneeFilter }),
+      ...(approvalFilter ? { changeApprovalStatus: approvalFilter } : {}),
       plan: {
         status: { in: ["ACTIVE", "IN_REVIEW"] },
         ...(clientId ? { clientId } : {}),
@@ -61,6 +63,8 @@ async function handler(req: NextRequest) {
       assignee: true,
       notionTaskId: true,
       notionTaskUrl: true,
+      approvalClass: true,
+      changeApprovalStatus: true,
       approvedBy: true,
       approvedAt: true,
       claimedBy: true,
@@ -104,6 +108,8 @@ async function handler(req: NextRequest) {
     siteInMigration: t.site.platform === "MIGRACION",
     notionTaskId: t.notionTaskId,
     notionTaskUrl: t.notionTaskUrl,
+    approvalClass: t.approvalClass ?? "approval",
+    changeApprovalStatus: t.changeApprovalStatus ?? "none",
     approvedBy: t.approvedBy,
     approvedAt: t.approvedAt?.toISOString() ?? null,
     claimedBy: t.claimedBy,

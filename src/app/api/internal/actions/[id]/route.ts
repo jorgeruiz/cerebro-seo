@@ -9,6 +9,8 @@ import { prisma } from "@/lib/db";
  *
  * Validates that a PlanTask (action) exists and returns its current state.
  * Used by Cerebro WEB connector to validate actionId before processing.
+ *
+ * Contrato 4.2: incluye clientNotionId en raíz, approvalClass, changeApproval.
  */
 export async function GET(
   req: NextRequest,
@@ -34,6 +36,17 @@ export async function GET(
       resultUrls: true,
       statusNote: true,
       completedAt: true,
+      approvedAt: true,
+      approvedBy: true,
+      assignee: true,
+      requiresApproval: true,
+      approvalClass: true,
+      approvalReason: true,
+      changeApprovalStatus: true,
+      changeApprovalNotionId: true,
+      changeApprovalChangeIds: true,
+      changeApprovedBy: true,
+      changeApprovedAt: true,
       plan: {
         select: {
           id: true,
@@ -55,14 +68,25 @@ export async function GET(
     return NextResponse.json({ error: "Action not found" }, { status: 404 });
   }
 
+  const clientNotionId = task.plan.client.cerebroClientId ?? null;
+
   return NextResponse.json({
     id: task.id,
     title: task.title,
     status: task.status,
+    actionType: task.actionType,
+    // Contrato 4.2: clientNotionId en la raíz
+    clientNotionId,
+    approvedAt: task.approvedAt?.toISOString() ?? null,
+    approvedBy: task.approvedBy ?? null,
+    assignee: task.assignee ?? "ejecutor",
+    requiresApproval: task.requiresApproval,
+    approvalClass: task.approvalClass ?? "approval",
+    approvalReason: task.approvalReason ?? null,
+    // Legacy fields
     kind: task.kind,
     mode: task.mode,
     category: task.category,
-    actionType: task.actionType,
     priority: task.priority,
     resultUrls: task.resultUrls,
     statusNote: task.statusNote,
@@ -74,8 +98,16 @@ export async function GET(
     },
     client: {
       id: task.plan.clientId,
-      notionClientId: task.plan.client.cerebroClientId,
+      notionClientId: clientNotionId,
       name: task.plan.client.name,
+    },
+    // Contrato 4.2: changeApproval
+    changeApproval: {
+      status: task.changeApprovalStatus ?? "none",
+      changeIds: task.changeApprovalChangeIds,
+      approvedBy: task.changeApprovedBy ?? null,
+      approvedAt: task.changeApprovedAt?.toISOString() ?? null,
+      source: task.changeApprovalNotionId ? "notion" : null,
     },
   });
 }

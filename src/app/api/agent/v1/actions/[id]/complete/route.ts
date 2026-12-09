@@ -5,13 +5,26 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withAgentAuth } from "@/lib/agent-auth";
 
+const changeSchema = z.object({
+  kind: z.enum(["wp", "git"]),
+  changeId: z.string().max(200).optional(),
+  commitSha: z.string().max(100).optional(),
+  prUrl: z.string().url().max(500).optional(),
+  url: z.string().max(500),
+  approvalClass: z.enum(["simple", "approval"]),
+  approvalSource: z.enum(["plan", "notion"]),
+  appliedAt: z.string(),
+  revertUrl: z.string().max(500).optional(),
+}).strict();
+
 const schema = z.object({
   agent: z.string().min(1).max(100),
   url: z.string().url().max(500).optional(),
   note: z.string().max(2000).optional(),
   bitacoraUrl: z.string().url().max(500).optional(),
   prUrl: z.string().url().max(500).optional(),
-});
+  changes: z.array(changeSchema).max(50).optional(),
+}).strict();
 
 async function handler(
   req: NextRequest,
@@ -34,7 +47,7 @@ async function handler(
     );
   }
 
-  const { agent, url, note, bitacoraUrl, prUrl } = parsed.data;
+  const { agent, url, note, bitacoraUrl, prUrl, changes } = parsed.data;
   const now = new Date();
 
   // Check current state
@@ -94,6 +107,7 @@ async function handler(
       statusNote: note ?? null,
       statusChangedBy: agent,
       statusChangedAt: now,
+      ...(changes && { appliedChanges: changes }),
     },
     select: {
       id: true,
