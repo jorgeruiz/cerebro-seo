@@ -6,20 +6,20 @@
  */
 
 export const DEFAULT_ASSIGNEE_BY_TYPE: Record<string, "ejecutor" | "felix"> = {
-  // Ejecutor — plugin Connector
+  // Ejecutor — plugin Connector (solo lo que la API del Connector expone)
   refresh_content: "ejecutor",
   create_blog: "ejecutor",
-  create_landing: "ejecutor",
-  fix_headings: "ejecutor",
   update_meta: "ejecutor",
   internal_links: "ejecutor",
   schema: "ejecutor",
   add_faq: "ejecutor",
   optimize_alt_text: "ejecutor",
   fix_redirect: "ejecutor",
-  fix_broken_links: "ejecutor",
 
-  // Felix — acceso humano
+  // Felix — acceso humano o Connector no expone
+  create_landing: "felix",
+  fix_headings: "felix",
+  fix_broken_links: "felix",
   setup_gbp: "felix",
   link_building: "felix",
   verify_indexation: "felix",

@@ -880,6 +880,8 @@ model MonthlyPlan {
   notionUploadedAt  DateTime?     // When "Cargar a Notion" succeeded
   approvedBy    String?           // slug del usuario que aprobó (jorge, felix)
   approvedAt    DateTime?         // cuándo se aprobó para ejecución
+  preliminaryReportAt DateTime?   // cuándo se envió el reporte preliminar
+  finalReportSentAt   DateTime?   // cuándo se envió el reporte final
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
@@ -970,6 +972,22 @@ model PlanTask {
   reassignedBy       String?        // quién reasignó (slug)
   reassignedAt       DateTime?      // cuándo se reasignó
   previousAssignee   String?        // responsable anterior ("ejecutor" | "felix")
+
+  // ── Clasificación de aprobación (flujo unificado) ──
+  approvalClass      String?        // "simple" | "approval"
+  approvalReason     String?        @db.Text  // motivo de escalada a approval
+  proposedChange     Json?          // { before, after, previewUrl, prUrl, changeIds, notes }
+  appliedChanges     Json?          // [{ kind, changeId, url, approvalClass, approvalSource, appliedAt, revertUrl }]
+
+  // ── Aprobación por cambio (Notion) ──
+  changeApprovalStatus    String?   @default("none")  // "none" | "pending" | "approved" | "rejected"
+  changeApprovalNotionId  String?   // ID de la fila de aprobación en Notion
+  changeApprovalNotionUrl String?   // URL de la fila de aprobación en Notion
+  changeApprovalChangeIds String[]  @default([])  // changeId de Cerebro WEB aprobados
+  changeApprovedBy        String?   // quién aprobó en Notion (felix, jorge, nora)
+  changeApprovedAt        DateTime? // cuándo se aprobó en Notion
+  notionClosedStatus      String?   // último Status de cierre en Notion ("Terminado" | "No aplica")
+  notionClosedAt          DateTime? // cuándo se cerró en Notion
 
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt

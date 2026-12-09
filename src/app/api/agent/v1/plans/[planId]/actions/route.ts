@@ -6,7 +6,15 @@ import { prisma } from "@/lib/db";
 import { withAgentAuth } from "@/lib/agent-auth";
 import { ACTION_TYPES } from "@/lib/plan/task-catalog";
 import { resolveDefaultAssignee } from "@/lib/plan/default-assignee";
+import { resolveApprovalClass } from "@/lib/plan/approval-policy";
 import { notifyTeam } from "@/lib/notify";
+
+const proposedSchema = z.object({
+  before: z.string().max(10000).optional(),
+  after: z.string().max(10000).optional(),
+  proposedText: z.string().max(10000).optional(),
+  previewUrl: z.string().max(500).optional(),
+}).optional();
 
 const actionSchema = z.object({
   type: z.string().min(1),
@@ -17,10 +25,12 @@ const actionSchema = z.object({
   priority: z.number().int().min(1).max(10).default(5),
   category: z.enum(["technical", "content", "setup"]).default("technical"),
   mode: z.enum(["AI", "HYBRID", "HUMAN"]).default("HYBRID"),
-  assignee: z.enum(["ejecutor", "felix"]).optional(), // Optional — resolved from map if missing
+  assignee: z.enum(["ejecutor", "felix"]).optional(),
   requiresApproval: z.boolean().default(false),
+  approvalClass: z.enum(["simple", "approval"]).optional(),
   dataSource: z.string().max(2000).optional(),
   steps: z.array(z.string().max(1000)).max(20).optional(),
+  proposed: proposedSchema,
 });
 
 const batchSchema = z.array(actionSchema).min(1).max(50);
@@ -147,6 +157,24 @@ async function handlePost(
     resolvedActions.map((action, i) => {
       // In ACTIVE plan: new actions require approval, regardless of requiresApproval flag
       const needsApproval = isActivePlan ? true : action.requiresApproval;
+
+      // Resolve approval class
+      let resolved = resolveApprovalClass(action.type, action.proposed);
+      // Analyst can't downgrade approval → simple
+      if (action.approvalClass === "simple" && resolved.approvalClass === "approval") {
+        warnings.push(`Acción "${action.title}": analista pidió simple, pero tipo "${action.type}" requiere approval`);
+      } else if (action.approvalClass === "simple" && resolved.approvalClass === "simple") {
+        // OK, analyst confirmed
+      } else if (action.approvalClass === "approval") {
+        resolved = { approvalClass: "approval", reason: "Analista forzó approval" };
+      }
+
+      // Validate proposed payload size (max 20KB)
+      const proposedJson = action.proposed ? JSON.stringify(action.proposed) : null;
+      if (proposedJson && proposedJson.length > 20480) {
+        warnings.push(`Acción "${action.title}": proposed excede 20KB, truncado`);
+      }
+
       return prisma.planTask.create({
         data: {
           planId,
@@ -168,6 +196,9 @@ async function handlePost(
           requiresApproval: needsApproval,
           dataSource: action.dataSource ?? null,
           agentSteps: action.steps ?? undefined,
+          approvalClass: resolved.approvalClass,
+          approvalReason: resolved.reason,
+          proposedChange: action.proposed ?? undefined,
         },
         select: {
           id: true,

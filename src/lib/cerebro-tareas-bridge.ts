@@ -12,6 +12,8 @@ export interface NotionTaskParams {
   comentarios: string;
   servicio: string[];
   tipo: string;
+  /** Status en Notion. "Asignado" para tareas de Felix, "Por Aprobar" para aprobaciones. */
+  notionStatus?: string;
 }
 
 export interface NotionTaskResult {
@@ -56,7 +58,7 @@ export async function createNotionTask(
       body: JSON.stringify({
         ...params,
         fecha: due.toISOString().slice(0, 10),
-        status: "Por hacer",
+        status: params.notionStatus ?? "Asignado",
       }),
       signal: AbortSignal.timeout(15_000),
     });

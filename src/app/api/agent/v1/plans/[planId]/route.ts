@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withAgentAuth } from "@/lib/agent-auth";
+import { calculatePlanProgress } from "@/lib/plan/progress";
 import type { MonthlyPlanStatus } from "@prisma/client";
 
 const STATUS_REVERSE: Record<string, string> = {
@@ -82,6 +83,11 @@ async function handleGet(
           completedById: true,
           notionTaskId: true,
           notionTaskUrl: true,
+          approvalClass: true,
+          approvalReason: true,
+          proposedChange: true,
+          changeApprovalStatus: true,
+          changeApprovalNotionUrl: true,
           createdAt: true,
         },
       },
@@ -92,14 +98,8 @@ async function handleGet(
     return NextResponse.json({ error: "Plan not found" }, { status: 404 });
   }
 
-  const total = plan.tasks.length;
-  const closed = plan.tasks.filter((t) =>
-    t.status === "DONE" || t.status === "VOIDED"
-  ).length;
-  const blocked = plan.tasks.filter((t) => t.status === "BLOCKED").length;
-  const waitingApproval = plan.tasks.filter((t) => t.status === "WAITING_HUMAN").length;
+  const progress = calculatePlanProgress(plan.tasks);
   const humanWork = plan.tasks.filter((t) => t.assignee === "felix").length;
-  const skipped = plan.tasks.filter((t) => t.status === "VOIDED").length;
 
   const actions = plan.tasks.map((t) => ({
     id: t.id,
@@ -127,6 +127,13 @@ async function handleGet(
     completedBy: t.completedById,
     notionTaskId: t.notionTaskId ?? null,
     notionTaskUrl: t.notionTaskUrl ?? null,
+    approvalClass: t.approvalClass ?? "approval",
+    approvalReason: t.approvalReason ?? null,
+    proposed: t.proposedChange ?? null,
+    changeApproval: t.changeApprovalStatus !== "none" ? {
+      status: t.changeApprovalStatus,
+      notionUrl: t.changeApprovalNotionUrl ?? null,
+    } : null,
     createdAt: t.createdAt.toISOString(),
   }));
 
@@ -139,8 +146,10 @@ async function handleGet(
     source: plan.source,
     focus: plan.focus,
     summary: plan.summary,
-    progress: total > 0 ? Math.round((closed / total) * 100) : 0,
-    counts: { total, closed, blocked, waitingApproval, humanWork, skipped },
+    progress: progress.percent,
+    counts: { total: progress.total, closed: progress.closed, blocked: progress.blocked, waitingApproval: progress.waitingApproval, humanWork, skipped: progress.voided },
+    progressByAssignee: progress.progressByAssignee,
+    isComplete: progress.isComplete,
     approvedBy: plan.approvedBy ?? null,
     approvedAt: plan.approvedAt?.toISOString() ?? null,
     completedAt: plan.completedAt?.toISOString() ?? null,
